@@ -23,17 +23,17 @@ window.addEventListener('DOMContentLoaded', function() {
             .then(async function(response) {
                 if (response.data && response.data.saved) {
                     configRevision = response.data.revision;
-                    statusMsg.innerText = '已保存，等待签到进程确认';
+                    statusMsg.innerText = '已保存，等待运行进程确认';
                     for (let i = 0; i < 12; i++) {
                         await new Promise(resolve => setTimeout(resolve, 1000));
                         try {
-                            const state = (await axios.get(basePrefix + '/checkins/status')).data;
+                            const state = (await axios.get(basePrefix + '/modules/status')).data;
                             if (state.desired !== configRevision) {
                                 statusMsg.innerText = '配置已被其他操作修改';
                                 return;
                             }
                             if (state.applied) {
-                                statusMsg.innerText = '已保存，签到计划已生效';
+                                statusMsg.innerText = '已保存，运行进程已确认配置';
                                 return;
                             }
                             if (state.error && state.requested === configRevision) {
@@ -42,7 +42,7 @@ window.addEventListener('DOMContentLoaded', function() {
                             }
                         } catch (_) { break; }
                     }
-                    statusMsg.innerText = '已保存，尚未确认生效；请查看签到管理';
+                    statusMsg.innerText = '已保存，尚未确认生效；请查看服务概览';
                     return;
                 }
                 const modalBody = document.querySelector('.modal-body');
