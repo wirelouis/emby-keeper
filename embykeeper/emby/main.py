@@ -22,13 +22,14 @@ logger = logger.bind(scheme="embywatcher")
 
 
 class EmbyManager:
-    def __init__(self):
+    def __init__(self, *, hot_reload=False):
         self._tasks: Dict[str, asyncio.Task] = {}  # account_spec -> task
         self._schedulers: Dict[str, Scheduler] = {}  # account_spec -> scheduler
         self._running: Set[str] = set()  # Currently running account_specs
         self._pool = AsyncTaskPool()
 
-        config.on_list_change("emby.account", self._handle_account_change)
+        if not hot_reload:
+            config.on_list_change("emby.account", self._handle_account_change)
 
     def _handle_account_change(self, added: List[EmbyAccount], removed: List[EmbyAccount]):
         """Handle account additions and removals"""
@@ -245,8 +246,8 @@ class EmbyManager:
             async with sem:
                 try:
                     emby = Emby(account)
-                except Exception:
-                    logger.error(f"初始化失败: {e}")
+                except Exception as e:
+                    logger.error(f"初始化失败: {type(e).__name__}")
                     show_exception(e, regular=False)
                     return account, False
                 if not instant:
@@ -296,7 +297,11 @@ class EmbyManager:
 
         failed_accounts = []
         successful_accounts = []
-        results = await asyncio.gather(*tasks)
+        try:
+            results = await asyncio.gather(*tasks)
+        except asyncio.CancelledError:
+            ctx.finish(RunStatus.CANCELLED, "配置更新，保活任务已停止")
+            raise
         for a, success in results:
             if success:
                 successful_accounts.append(self.get_spec(a))
@@ -319,4 +324,142 @@ class EmbyManager:
         return ctx.finish(RunStatus.SUCCESS, f"保活成功")
 
     async def run_all(self, instant: bool = False):
-        return await self._watch_main(config.emby.account, instant)
+        return await self._watch_main((config.emby.account or []) if config.emby else [], instant)
+
+
+
+class HotEmbyManager(EmbyManager):
+    """Own both scheduler and playback lifetimes in the local Web worker.
+
+    Preserve the existing shared schedule for accounts without overrides.
+    Independent schedules are diffed by account identity, never list index.
+    """
+
+    def __init__(self):
+        super().__init__(hot_reload=True)
+        self._specs = {}
+        self.applied_revision = None
+        self.attempted_revision = None
+        self.error = None
+        self.updating = True
+        config.on_validate(self.validate)
+
+    def plan(self, cfg):
+        from hashlib import sha256
+        from embykeeper.web_runtime import validate_interval, validate_time_range
+
+        settings = cfg.emby
+        accounts = [a for a in (settings.account or []) if a.enabled] if settings else []
+        if not accounts:
+            return {}
+        if settings.concurrency is not None and settings.concurrency < 1:
+            raise ValueError("Emby 保活并发数必须为正整数")
+        if settings.retries is None or settings.retries < 0:
+            raise ValueError("Emby 重试次数不能为负数")
+        keys = [(str(a.url), a.username) for a in accounts]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Emby 存在重复的服务器账号")
+        result = {}
+        shared = []
+        common = (settings.concurrency, settings.retries)
+        display_specs = [self.get_spec(a) for a in accounts]
+
+        def add(key, members, interval, time_range, sid, label):
+            if interval is None or not str(interval).strip() or not time_range:
+                raise ValueError("Emby 保活计划不能为空")
+            validate_interval(str(interval))
+            validate_time_range(time_range)
+            signature = (common, str(interval), time_range, [a.model_dump() for a in members])
+            scheduler = Scheduler.from_str(
+                func=lambda ctx: self._watch_main(members, False),
+                interval_days=str(interval), time_range=time_range, sid=sid,
+                description=label, cancel_running=True, debug_cron=bool(cfg.debug_cron),
+                on_next_time=lambda t: logger.bind(log=True).info(
+                    f"{label}下次执行时间: {t.strftime('%m-%d %H:%M')}"
+                ),
+            )
+            result[key] = (signature, scheduler)
+
+        for a in accounts:
+            if a.time_range or a.interval_days is not None:
+                identity = (str(a.url), a.username)
+                spec = self.get_spec(a)
+                # Preserve old cache IDs when unambiguous.
+                suffix = spec if display_specs.count(spec) == 1 else sha256(
+                    repr(identity).encode()
+                ).hexdigest()[:24]
+                add(("account", *identity), [a],
+                    a.interval_days if a.interval_days not in (None, "") else settings.interval_days,
+                    a.time_range or settings.time_range, f"emby.watch.{suffix}",
+                    f"Emby 保活任务 - {spec}")
+            else:
+                shared.append(a)
+        if shared:
+            add(("shared",), shared, settings.interval_days, settings.time_range,
+                "emby.watch.global", "Emby 统一保活任务")
+        return result
+
+    def validate(self, candidate):
+        if candidate.emby != config.emby:
+            self.plan(candidate)
+
+    async def reconcile(self):
+        target_revision = config.file_revision
+        plan = self.plan(config)
+        removed = [
+            key for key, (signature, _) in self._specs.items()
+            if key not in plan or signature != plan[key][0] or self._tasks[key].done()
+        ]
+        cancelled = []
+        for key in removed:
+            task = self._tasks.pop(key)
+            task.cancel()
+            cancelled.append(task)
+            self._specs.pop(key)
+            self._schedulers.pop(key, None)
+        if cancelled:
+            await asyncio.gather(*cancelled, return_exceptions=True)
+        # A more recent save may have arrived while cancelling old work.
+        if config.file_revision != target_revision:
+            return
+        for key, spec in plan.items():
+            if key not in self._specs:
+                self._specs[key] = spec
+                self._schedulers[key] = spec[1]
+                self._tasks[key] = asyncio.create_task(spec[1].schedule())
+        self.applied_revision = target_revision
+        self.error = None
+        self.updating = False
+
+    def runtime_status(self):
+        error = self.error
+        if any(task.done() for task in self._tasks.values()):
+            error = "Emby 保活调度任务已停止，请检查运行日志"
+        state = "error" if error else "updating" if self.updating else "active" if self._tasks else "idle"
+        return {"state": state, "revision": self.applied_revision,
+                "attempted": self.attempted_revision, "error": error}
+
+    async def schedule_all(self, instant=False):
+        first = True
+        try:
+            while True:
+                if first or self.attempted_revision != config.file_revision:
+                    first = False
+                    self.attempted_revision = config.file_revision
+                    self.updating = True
+                    self.error = None
+                    try:
+                        await self.reconcile()
+                    except Exception as exc:
+                        self.error = "Emby 保活计划更新失败，请检查配置及运行日志"
+                        self.updating = False
+                        logger.error("Emby 保活计划更新失败: {}", type(exc).__name__)
+                await asyncio.sleep(0.25)
+        finally:
+            tasks = list(self._tasks.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._tasks.clear()
+            self._schedulers.clear()
+            self._specs.clear()
