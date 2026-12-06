@@ -5,6 +5,7 @@ import re
 from typing import Callable, Union
 import json
 import hashlib
+import random
 
 from loguru import logger
 
@@ -34,9 +35,11 @@ class Scheduler:
             Scheduler: 调度器实例
         """
         # Parse interval days
-        interval_range_match = re.match(r"<\s*(\d+)\s*,\s*(\d+)\s*>", interval_days)
+        interval_range_match = re.fullmatch(r"<\s*(\d+)\s*,\s*(\d+)\s*>", interval_days)
         if interval_range_match:
             days = [int(interval_range_match.group(1)), int(interval_range_match.group(2))]
+            if days[0] > days[1]:
+                raise ValueError("间隔天数范围无效")
         else:
             try:
                 days = abs(int(interval_days))
@@ -44,7 +47,7 @@ class Scheduler:
                 raise ValueError(f"无法解析间隔天数: {interval_days}")
 
         # Parse time range
-        time_range_match = re.match(r"<\s*(.*?)\s*,\s*(.*?)\s*>", time_range)
+        time_range_match = re.fullmatch(r"<\s*(.*?)\s*,\s*(.*?)\s*>", time_range)
         if time_range_match:
             start_time, end_time = time_range_match.group(1), time_range_match.group(2)
         else:
@@ -67,6 +70,8 @@ class Scheduler:
         sid: str = None,
         description: str = None,
         on_next_time: Callable[[datetime], None] = None,
+        cancel_running: bool = False,
+        debug_cron: bool = None,
     ):
         """
         Args:
@@ -79,7 +84,7 @@ class Scheduler:
             on_next_time: 回调函数, 在计算出下一次执行时间时调用
         """
         self.func = func
-        if config.debug_cron:
+        if (config.debug_cron if debug_cron is None else debug_cron):
             logger.warning(f"计划任务调试模式下任务开始时间被调整为10秒后: {description}")
             debug_time = (datetime.now() + timedelta(seconds=10)).time()
             self.days = 0
@@ -92,6 +97,7 @@ class Scheduler:
         self.sid = sid
         self.description = description
         self.on_next_time = on_next_time
+        self.cancel_running = cancel_running
         self._cache_key = f"scheduler.{sid}" if sid else None
         self._next_time = None
         self._ctx: RunContext = None
@@ -145,7 +151,7 @@ class Scheduler:
         if not next_time:
             # Calculate interval days
             if isinstance(self.days, (list, tuple)):
-                interval = self.days[0] + (self.days[1] - self.days[0])
+                interval = random.randint(self.days[0], self.days[1])
             else:
                 interval = self.days
 
@@ -178,29 +184,21 @@ class Scheduler:
             if self.on_next_time:
                 self._ctx = self.on_next_time(self._next_time)
 
-            # Wait until the scheduled time
-            wait_seconds = (self._next_time - now).total_seconds()
-            if wait_seconds > 0:
-                await asyncio.sleep(wait_seconds)
-
-            # Execute the function
             try:
-                try:
-                    # Shield the function execution to distinguish cancellation source
+                wait_seconds = (self._next_time - now).total_seconds()
+                if wait_seconds > 0:
+                    await asyncio.sleep(wait_seconds)
+                if self.cancel_running:
+                    await self.func(self._ctx)
+                else:
                     await asyncio.shield(self.func(self._ctx))
-                except asyncio.CancelledError:
-                    # This is a cancellation from within self.func
-                    if self._ctx:
-                        self._ctx.finish(RunStatus.ERROR, "任务在运行时被取消")
-                    raise  # Re-raise to be caught by outer try block
             except asyncio.CancelledError:
-                # This is a cancellation from outside schedule()
                 if self._ctx:
                     self._ctx.finish(RunStatus.CANCELLED, "任务被取消")
-                raise  # Re-raise to propagate cancellation
+                raise
             except Exception:
                 if self._ctx:
-                    self._ctx.finish(RunStatus.ERROR, f"任务发生错误")
+                    self._ctx.finish(RunStatus.ERROR, "任务发生错误")
                 if not config.nofail:
                     raise
 

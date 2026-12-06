@@ -13,13 +13,38 @@ window.addEventListener('DOMContentLoaded', function() {
         statusMsgBadge.classList.add("d-none");
     });
 
+    let configRevision = null;
     const basePrefix = document.documentElement.getAttribute('data-prefix') || '';
 
     document.getElementById('save-btn').addEventListener('click', function() {
         statusMsg.innerText = '正在保存中';
         statusMsgBadge.classList.remove("d-none");
-        axios.post(basePrefix + '/config/save', {"config": editor.getDoc().getValue()})
-            .then(function(response) {
+        axios.post(basePrefix + '/config/save', {"config": editor.getDoc().getValue(), "revision": configRevision})
+            .then(async function(response) {
+                if (response.data && response.data.saved) {
+                    configRevision = response.data.revision;
+                    statusMsg.innerText = '已保存，等待运行进程确认';
+                    for (let i = 0; i < 12; i++) {
+                        await new Promise(resolve => setTimeout(resolve, 1000));
+                        try {
+                            const state = (await axios.get(basePrefix + '/modules/status')).data;
+                            if (state.desired !== configRevision) {
+                                statusMsg.innerText = '配置已被其他操作修改';
+                                return;
+                            }
+                            if (state.applied) {
+                                statusMsg.innerText = '已保存，运行进程已确认配置';
+                                return;
+                            }
+                            if (state.error && state.requested === configRevision) {
+                                statusMsg.innerText = state.error;
+                                return;
+                            }
+                        } catch (_) { break; }
+                    }
+                    statusMsg.innerText = '已保存，尚未确认生效；请查看服务概览';
+                    return;
+                }
                 const modalBody = document.querySelector('.modal-body');
                 if (response.data) {
                     document.getElementById('modal-data').textContent = response.data;
@@ -39,7 +64,7 @@ window.addEventListener('DOMContentLoaded', function() {
             })
             .catch(function(error) {
                 console.error(error);
-                statusMsg.innerText = '保存失败, 请检查您的网络并重试';
+                statusMsg.innerText = error.response?.data?.error || '保存失败，请检查配置或网络';
             });
     });
     document.getElementById('example-btn').addEventListener('click', function() {
@@ -56,6 +81,7 @@ window.addEventListener('DOMContentLoaded', function() {
     });
     axios.get(basePrefix + '/config/current')
         .then(function (response) {
+            configRevision = response.headers["x-config-revision"] || null;
             var statusIcon = document.getElementById("status-icon");
             statusIcon.style.backgroundColor = "green";
             editor.getDoc().setValue(response.data);

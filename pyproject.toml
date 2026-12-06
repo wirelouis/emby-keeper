@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "embykeeper"
-version = "7.6.1"
+version = "7.6.1.post1"
 authors = [
     {name = "jackzzs", email = "jackzzs@outlook.com"},
 ]
@@ -37,7 +37,7 @@ requires-python = ">=3.8"
 dynamic = ["dependencies"]
 
 [project.urls]
-Homepage = "https://github.com/emby-keeper/emby-keeper"
+Homepage = "https://github.com/wirelouis/emby-keeper"
 
 [project.readme]
 file = "README.md"
@@ -66,3 +66,7 @@ extend-exclude = '''
   # | .*.toml
 )
 '''
+
+[tool.pytest.ini_options]
+# Bot modules and standalone debug scripts are not automated tests.
+testpaths = ["tests"]

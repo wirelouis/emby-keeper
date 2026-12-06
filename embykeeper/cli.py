@@ -401,6 +401,11 @@ async def main(
         messager = True
         registrar = True
 
+    web_runtime_dir = os.environ.get("EK_RUNTIME_DIR")
+    if web_runtime_dir:
+        from .web_runtime import validate_hot_change, publish_worker_status
+
+
     config.on_change(
         "proxy", lambda x, y: logger.bind(scheme="config").warning("修改代理设置后, 可能需要重启程序以生效.")
     )
@@ -489,6 +494,8 @@ async def main(
             from .telegram.checkin_main import CheckinerManager
 
             checkin_man = CheckinerManager()
+        if web_runtime_dir:
+            config.on_validate(lambda candidate: validate_hot_change(config, candidate))
 
         monitor_man = None
         if monitor:
@@ -521,6 +528,8 @@ async def main(
             subsonic_man = SubsonicManager()
 
         pool = AsyncTaskPool()
+        module_tasks = {}
+        streams = None
 
         if registrar_bot:
             logger.info(f"开始快速注册 @{registrar_bot}")
@@ -545,17 +554,20 @@ async def main(
             streams = await start_notifier()
         if not once:
             if checkin_man:
-                pool.add(checkin_man.schedule_all(), "站点签到")
+                module_tasks["checkiner"] = pool.add(checkin_man.schedule_all(), "站点签到")
             if register_man:
-                pool.add(register_man.start(), "站点注册")
+                module_tasks["registrar"] = pool.add(register_man.start(), "站点注册")
             if monitor_man:
-                pool.add(monitor_man.run_all(), "群组监控")
+                module_tasks["monitor"] = pool.add(monitor_man.run_all(), "群组监控")
             if message_man:
-                pool.add(message_man.run_all(), "自动水群")
+                module_tasks["messager"] = pool.add(message_man.run_all(), "自动水群")
             if emby_man:
-                pool.add(emby_man.schedule_all(), "Emby 保活")
+                module_tasks["emby"] = pool.add(emby_man.schedule_all(), "Emby 保活")
             if subsonic_man:
-                pool.add(subsonic_man.schedule_all(), "Subsonic 保活")
+                module_tasks["subsonic"] = pool.add(subsonic_man.schedule_all(), "Subsonic 保活")
+        if web_runtime_dir and not once:
+            notifier_state = ("active" if streams else "unavailable") if config.notifier and config.notifier.enabled else "disabled"
+            pool.add(publish_worker_status(config, module_tasks, notifier_state, web_runtime_dir), "Web 运行状态")
         if config.noexit:
             logger.info("处于长期监控模式, 当没有账号时将继续监控等待新配置.")
             pool.add(asyncio.Event().wait(), "账号配置文件监控")

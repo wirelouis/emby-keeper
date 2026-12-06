@@ -60,24 +60,25 @@ async def main():
         print(f"受保护任务状态: {'已取消' if protected.cancelled() else '运行中'}")
 
 
-# 手动创建和管理事件循环
-loop = asyncio.new_event_loop()
-asyncio.set_event_loop(loop)
+if __name__ == "__main__":
+    # 手动创建和管理事件循环
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
 
-try:
-    loop.run_until_complete(main())
-except KeyboardInterrupt:
-    print("\n捕获到 KeyboardInterrupt")
-    # 获取所有未完成的任务
-    tasks = asyncio.all_tasks(loop)
-    for task in tasks:
-        if not task.done():
-            print(f"取消任务: {task}")
-            task.cancel()
+    try:
+        loop.run_until_complete(main())
+    except KeyboardInterrupt:
+        print("\n捕获到 KeyboardInterrupt")
+        # 获取所有未完成的任务
+        tasks = asyncio.all_tasks(loop)
+        for task in tasks:
+            if not task.done():
+                print(f"取消任务: {task}")
+                task.cancel()
 
-    # 让循环再运行一会儿, 处理取消
-    loop.run_until_complete(asyncio.sleep(0.1))
-    print("所有任务已取消, 但受保护任务可能会忽略取消请求")
-finally:
-    loop.close()
-    print("事件循环已关闭, 程序退出")
+        # 让循环再运行一会儿, 处理取消
+        loop.run_until_complete(asyncio.sleep(0.1))
+        print("所有任务已取消, 但受保护任务可能会忽略取消请求")
+    finally:
+        loop.close()
+        print("事件循环已关闭, 程序退出")

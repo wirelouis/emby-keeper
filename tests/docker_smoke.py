@@ -1,0 +1,106 @@
+"""Smoke-test an actual local Docker Web worker without Telegram network use."""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from http.cookiejar import CookieJar
+from urllib.request import build_opener, HTTPCookieProcessor, Request
+from urllib.parse import urlencode
+from urllib.error import HTTPError
+
+base = sys.argv[1].rstrip("/")
+password = os.environ["SMOKE_WEBPASS"]
+client = build_opener(HTTPCookieProcessor(CookieJar()))
+
+def req(path, data=None, form=False):
+    payload = None if data is None else (urlencode(data).encode() if form else json.dumps(data).encode())
+    headers = {} if data is None else {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json"}
+    try:
+        with client.open(Request(base + path, data=payload, headers=headers), timeout=30) as response:
+            body = response.read()
+            return json.loads(body) if "application/json" in response.headers.get("Content-Type", "") else body
+    except HTTPError as exc:
+        print(f"{path}: HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}", file=sys.stderr)
+        raise
+
+def until(predicate, timeout=60):
+    end = time.monotonic() + timeout
+    last = None
+    while time.monotonic() < end:
+        try:
+            last = predicate()
+            if last:
+                return last
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+    raise AssertionError("Timed out waiting for worker state")
+
+until(lambda: req("/healthz"))
+# Protected routes must not disclose the configuration to a new session.
+try:
+    req("/config/current")
+    raise AssertionError("Unauthenticated config read succeeded")
+except HTTPError as exc:
+    assert exc.code == 401
+req("/login", {"password": password}, form=True)
+def ready(expected=None, count=None):
+    s = req("/checkins/status")
+    return s if s.get("applied") and (expected is None or s.get("revision") == expected) and (count is None or len(s["sites"]) == count) else None
+
+def change(site, enabled, state):
+    return req("/checkins/change", {"account": state["accounts"][0]["id"], "site": site,
+                                   "enabled": enabled, "revision": state["desired"]})
+
+snapshot = Path(sys.argv[2])
+if len(sys.argv) > 3 and sys.argv[3] == "--after-restart":
+    before = json.loads(snapshot.read_text())
+    state = until(lambda: ready(before["revision"], 1))
+    assert state["instance"] != before["instance"], "Stale worker status after restart"
+    assert state["sites"][0]["site"] == "bibi"
+    assert state["sites"][0]["next"] == before["next"], "Cached plan was lost"
+    new = change("bibi", False, state)
+    until(lambda: ready(new["revision"], 0))
+    print("Docker restart persistence passed")
+    sys.exit(0)
+
+state = until(lambda: ready(count=0))
+assert len(state["accounts"]) == 1
+assert "bibi" in state["catalog"] and "cc" in state["catalog"]
+assert until(lambda: req("/modules/status").get("applied"))
+pid = state["pid"]
+account = state["accounts"][0]["id"]
+new = change("bibi", True, state)
+state = until(lambda: ready(new["revision"], 1))
+assert state["pid"] == pid and state["sites"][0]["site"] == "bibi"
+assert state["sites"][0]["next"]
+old = state["sites"][0]["next"]
+new = change("cc", True, state)
+state = until(lambda: ready(new["revision"], 2))
+assert state["pid"] == pid
+assert next(s["next"] for s in state["sites"] if s["site"] == "bibi") == old
+try:
+    change("no_such_site_123456", True, state)
+    raise AssertionError("Invalid site accepted")
+except HTTPError as exc:
+    assert exc.code == 400
+assert req("/checkins/status")["desired"] == state["desired"], "Invalid site changed configuration"
+new = change("cc", False, state)
+state = until(lambda: ready(new["revision"], 1))
+assert state["pid"] == pid and state["sites"][0]["next"] == old
+valid = req("/config/current")
+bad = valid.replace('"bibi"', '"no_such_site_123456"')
+assert bad != valid
+new = req("/config/save", {"config": bad, "revision": state["desired"]})
+def rejected():
+    s = req("/checkins/status")
+    return s if s.get("requested") == new["revision"] and s.get("error") and not s.get("applied") else None
+error = until(rejected)
+assert error["pid"] == pid and error["sites"][0]["site"] == "bibi"
+new = req("/config/save", {"config": valid, "revision": error["desired"]})
+state = until(lambda: ready(new["revision"], 1))
+assert state["pid"] == pid
+snapshot.write_text(json.dumps({"revision": state["revision"], "instance": state["instance"],
+                                "next": state["sites"][0]["next"]}))
+print("Docker Web smoke test passed: same PID, add/remove, unchanged schedule, invalid config, recovery")

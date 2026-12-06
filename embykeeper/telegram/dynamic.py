@@ -42,17 +42,19 @@ def get_names(type: str, allow_ignore=False) -> List[str]:
     results = []
     typemodule = import_module(f"{__telechecker__}.{sub}")
     for _, mn, _ in pkgutil.iter_modules(typemodule.__path__):
-        module = import_module(f"{__telechecker__}.{sub}.{mn}")
-        if not allow_ignore:
-            if not getattr(module, "__ignore__", False):
+        if allow_ignore:
+            # The catalog only needs file names; importing every adapter can fail
+            # on optional dependencies and needlessly initialize Telegram libraries.
+            if not mn.startswith("_") and not mn.startswith("test"):
                 results.append(mn)
         else:
-            if (not mn.startswith("_")) and (not mn.startswith("test")):
+            module = import_module(f"{__telechecker__}.{sub}.{mn}")
+            if not getattr(module, "__ignore__", False):
                 results.append(mn)
     return results
 
 
-def get_cls(type: str, names: List[str] = None) -> List[Type]:
+def get_cls(type: str, names: List[str] = None, strict: bool = False) -> List[Type]:
     """获得服务特定站点的所有类."""
 
     sub, suffix = get_spec(type)
@@ -71,7 +73,7 @@ def get_cls(type: str, names: List[str] = None) -> List[Type]:
         names = set(get_names(type))
 
     if "all" in names:
-        names = set(get_names(type, allow_ignore=True))
+        names = (names - {"all"}) | set(get_names(type, allow_ignore=True))
 
     if type == "checkiner":
         if "sgk" in names:
@@ -95,14 +97,19 @@ def get_cls(type: str, names: List[str] = None) -> List[Type]:
     names = list(names | include_names)
 
     results = []
-    for name in names:
-        match = re.match(r"templ_(\w+)<@?(\w+)>", name)
+    invalid = []
+    for name in sorted(names):
+        if strict and not (re.fullmatch(r"\w+", name) or re.fullmatch(r"templ_\w+<@?\w+>", name)):
+            invalid.append(name)
+            continue
+        match = re.fullmatch(r"templ_(\w+)<@?(\w+)>", name)
         if match:
             try:
                 module = import_module(f"{__telechecker__}.{sub}._templ_{match.group(1).lower()}")
                 func = getattr(module, "use", None)
                 if not func:
                     logger.warning(f'您配置的 "{type}" 不支持模板 "{match.group(1).upper()}".')
+                    invalid.append(name)
                     continue
                 if type == "checkiner":
                     results.append(
@@ -117,6 +124,7 @@ def get_cls(type: str, names: List[str] = None) -> List[Type]:
                         func(bot_username=match.group(2), name=f"@{match.group(2)}", templ_name=name)
                     )
             except ImportError:
+                invalid.append(name)
                 all_names = get_names(type, allow_ignore=True)
                 logger.warning(f'您配置的 "{type}" 不支持站点 "{name}", 请从以下站点中选择:')
                 logger.warning(", ".join(all_names))
@@ -131,18 +139,23 @@ def get_cls(type: str, names: List[str] = None) -> List[Type]:
                         results.append(cls)
                         found_valid_class = True
                 if not found_valid_class:
+                    invalid.append(name)
                     logger.warning(
                         f'您设定了站点 "{name}", 但对应的模块 "{name}" 中未找到合法的类, '
                         f'类名应以 "{expected_name.capitalize() + suffix.capitalize()}" 开头.'
                     )
             except ImportError:
+                invalid.append(name)
                 all_names = get_names(type, allow_ignore=True)
                 logger.warning(f'您配置的 "{type}" 不支持站点 "{name}", 请从以下站点中选择:')
                 logger.warning(", ".join(all_names))
             except Exception as e:
+                invalid.append(name)
                 logger.warning(f'加载 "{type}" 的站点 "{name}" 出错, 已跳过该站点.')
                 show_exception(e, regular=False)
                 continue
+    if strict and invalid:
+        raise ValueError('不支持或无法加载的签到站点: ' + ', '.join(invalid))
     return results
 
 

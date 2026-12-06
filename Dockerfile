@@ -1,23 +1,17 @@
-FROM python:3.8 AS builder
-
+FROM python:3.11-bookworm AS builder
 WORKDIR /src
 COPY . .
-
 RUN python -m venv /opt/venv \
-    && . /opt/venv/bin/activate \
-    && pip install --no-cache-dir -U pip setuptools wheel \
-    && pip install --no-cache-dir .
+    && /opt/venv/bin/python -m pip install --no-cache-dir -U pip setuptools wheel \
+    && /opt/venv/bin/python -m pip install --no-cache-dir .
 
-FROM python:3.8-slim
+FROM python:3.11-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /src/scripts/docker-entrypoint.sh /entrypoint.sh
-
-ENV TZ="Asia/Shanghai"
-ENV EK_IN_DOCKER="1"
-
+ENV TZ=Asia/Shanghai EK_IN_DOCKER=1 PATH="/opt/venv/bin:$PATH"
 WORKDIR /app
-RUN chmod +x /entrypoint.sh \
-    && touch config.toml
-ENV PATH="/opt/venv/bin:$PATH"
-
+RUN chmod +x /entrypoint.sh && touch config.toml
+EXPOSE 1818
 ENTRYPOINT ["/entrypoint.sh"]

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN" data-prefix="{{ prefix }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>{% block title %}Embykeeper{% endblock %}</title>
+<link rel="stylesheet" href="{{ prefix }}/assets/css/workspace.css">
+</head><body>
+<header class="topbar"><div class="nav-inner">
+<a class="brand" href="{{ prefix }}/dashboard"><span class="brand-icon" aria-hidden="true">EK</span> Embykeeper</a>
+<nav aria-label="主导航">
+<a href="{{ prefix }}/dashboard" {% if page == "dashboard" %}aria-current="page"{% endif %}>概览</a>
+<a href="{{ prefix }}/checkins" {% if page == "checkins" %}aria-current="page"{% endif %}>签到管理</a>
+<a href="{{ prefix }}/console">运行日志</a>
+<a href="{{ prefix }}/config">高级配置</a>
+</nav></div></header>
+<main class="workspace">{% block content %}{% endblock %}</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="{{ prefix }}/assets/js/workspace.js"></script>
+{% block scripts %}{% endblock %}
+</body></html>
