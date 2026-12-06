@@ -26,7 +26,7 @@ async def _stop_notifier():
         if handler is not None:
             if isinstance(stream, AppriseStream):
                 # Loguru's enqueued sink may wait for a network request.
-                await asyncio.to_thread(logger.remove, handler)
+                await asyncio.get_running_loop().run_in_executor(None, logger.remove, handler)
             else:
                 logger.remove(handler)
     handler_log_id = handler_msg_id = None
