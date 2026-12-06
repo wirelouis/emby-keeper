@@ -51,15 +51,9 @@ jobs:
   build-and-test:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
+    env:
+      ARCH: amd64
     timeout-minutes: 35
     permissions:
       contents: read
@@ -67,14 +61,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Verify native architecture
-        env:
-          ARCH: ${{ matrix.arch }}
         run: |
           set -eu
-          case "$ARCH:$(uname -m)" in
-            amd64:x86_64|arm64:aarch64) ;;
-            *) echo "Runner architecture mismatch" >&2; exit 1 ;;
-          esac
+          test "$(uname -m)" = x86_64
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -86,18 +75,17 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          platforms: linux/${{ matrix.arch }}
+          platforms: linux/amd64
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.title=embykeeper
-          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
-          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-amd64
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-amd64,mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
       - name: Pull the exact candidate that will be published
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
@@ -112,7 +100,6 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install browser for interaction tests
-        if: matrix.arch == 'amd64'
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
@@ -120,10 +107,10 @@ jobs:
         env:
           SMOKE_WEBPASS: test-only-ci-password
           UI_ARTIFACT_DIR: ui-test-artifacts
-          RUN_BROWSER: ${{ matrix.arch == 'amd64' && '1' || '0' }}
+          RUN_BROWSER: "1"
         run: bash scripts/ci-docker-smoke.sh embykeeper:smoke
       - name: Upload UI screenshots
-        if: always() && matrix.arch == 'amd64'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: web-ui-previews
@@ -131,45 +118,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
           overwrite: true
-      # A digest is eligible for release only after this architecture passes.
+      # A digest is eligible for release only after all candidate tests pass.
       - name: Record tested digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-          ARCH: ${{ matrix.arch }}
         run: |
           set -eu
           mkdir -p tested-digests
           printf '%s\n' "$DIGEST" > "tested-digests/$ARCH"
       - uses: actions/upload-artifact@v4
         with:
-          name: tested-digest-${{ matrix.arch }}
-          path: tested-digests/${{ matrix.arch }}
+          name: tested-digest-amd64
+          path: tested-digests/amd64
           if-no-files-found: error
           retention-days: 7
           overwrite: true
 
-  publish:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [test, build-and-test]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: tested-digest-*
-          path: tested-digests
-          merge-multiple: true
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
-      - name: Publish verified AMD64 and ARM64 manifest
+      - name: Publish verified AMD64 image
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/publish-docker-manifest.sh "$IMAGE" "$GITHUB_SHA" tested-digests

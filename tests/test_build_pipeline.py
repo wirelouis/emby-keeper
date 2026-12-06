@@ -20,19 +20,27 @@ def test_native_build_and_publish_contract():
     build = jobs["build-and-test"]
     assert "refs/heads/main" in build["if"] and "pull_request" in build["if"]
     assert build["needs"] == "test"
-    assert build["strategy"]["matrix"]["include"] == [
-        {"arch": "amd64", "runner": "ubuntu-24.04"},
-        {"arch": "arm64", "runner": "ubuntu-24.04-arm"},
-    ]
+    assert build["runs-on"] == "ubuntu-24.04"
+    assert "strategy" not in build
+    assert build["env"]["ARCH"] == "amd64"
     steps = build["steps"]
     action = next(s for s in steps if s.get("id") == "build")
     assert "push-by-digest=true" in action["with"]["outputs"]
-    assert "buildcache-${{ matrix.arch }}" in action["with"]["cache-from"]
-    assert "buildcache-${{ matrix.arch }}" in action["with"]["cache-to"]
+    assert action["with"]["platforms"] == "linux/amd64"
+    assert "buildcache-amd64" in action["with"]["cache-from"]
+    assert "buildcache-amd64" in action["with"]["cache-to"]
+    assert sum("build-push-action" in s.get("uses", "") for s in steps) == 1
     names = [s.get("name") for s in steps]
-    assert names.index("Test actual candidate") < names.index("Record tested digest")
-    assert jobs["publish"]["needs"] == ["test", "build-and-test"]
-    assert all("build-push-action" not in s.get("uses", "") for s in jobs["publish"]["steps"])
+    assert names.index("Test actual candidate") < names.index("Record tested digest") < names.index("Publish verified AMD64 image")
+    assert "publish" not in jobs
+    test_step = next(s for s in steps if s.get("name") == "Test actual candidate")
+    assert test_step["env"]["RUN_BROWSER"] == "1"
+    assert "if" not in test_step
+    publisher = next(s for s in steps if s.get("name") == "Publish verified AMD64 image")
+    assert "publish-docker-manifest.sh" in publisher["run"]
+    assert "if" not in publisher
+    assert "continue-on-error" not in test_step
+    assert "continue-on-error" not in build
     assert not any("setup-qemu" in s.get("uses", "") for s in steps)
 
 
@@ -64,9 +72,8 @@ def test_manifest_gate(tmp_path, scenario):
     sha = "a" * 40
     amd = "sha256:" + "1" * 64
     arm = "sha256:" + "2" * 64
-    (digests / "amd64").write_text(amd + "\n")
     if scenario != "missing-digest":
-        (digests / "arm64").write_text(arm + "\n")
+        (digests / "amd64").write_text(amd + "\n")
     calls = tmp_path / "calls.jsonl"
     summary = tmp_path / "summary.md"
     env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
@@ -89,8 +96,7 @@ if "inspect" in args and "--raw" in args:
         print(json.dumps({"schemaVersion": 2, "config": {}}))
     else:
         print(json.dumps({"manifests": [
-            {"platform": {"os": "linux", "architecture": "amd64"}, "digest": amd},
-            {"platform": {"os": "linux", "architecture": "arm64"}, "digest": amd if scenario == "wrong-platform" else arm},
+            {"platform": {"os": "linux", "architecture": "arm64" if scenario == "wrong-platform" else "amd64"}, "digest": arm if scenario == "wrong-platform" else amd},
         ]}))
 """)
     stub.chmod(0o755)
