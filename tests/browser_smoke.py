@@ -130,10 +130,15 @@ with sync_playwright() as p:
     page.locator("#media-password").fill("ci-only-secret")
     page.locator("#edit-interval").fill("10")
     page.locator("#edit-time").fill("23:59")
-    page.locator("#edit-save").click()
-    expect(page.locator("#module-rows")).to_contain_text("CI dummy")
+    with page.expect_response(lambda r: r.url.endswith("/modules/media") and r.request.method == "POST") as response:
+        page.locator("#edit-save").click()
+    saved = response.value
+    assert saved.ok, f"Add media failed: HTTP {saved.status} {saved.text()}"
+    expect(page.locator("#edit-dialog")).not_to_be_visible()
+    expect(page.locator("#module-rows")).to_contain_text("CI dummy", timeout=60000)
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
-    expect(page.locator("#module-rows")).to_contain_text("CI dummy")
+    state = page.request.get(base + "/modules/status").json()
+    assert state["revision"] == saved.json()["revision"] and state["applied"]
     # Existing media site is editable without exposing its stored password.
     page.locator("#module-rows").get_by_role("button", name="编辑", exact=True).click()
     expect(page.locator("#site-field-name")).to_have_value("CI dummy")
