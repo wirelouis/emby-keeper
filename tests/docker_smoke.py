@@ -130,6 +130,48 @@ assert error["pid"] == pid and error["sites"][0]["site"] == "bibi"
 new = req("/config/save", {"config": valid, "revision": error["desired"]})
 state = until(lambda: ready(new["revision"], 1))
 assert state["pid"] == pid
+# Confirm real media/notification managers acknowledge changes with the same PID.
+def module_ready(expected, module, status):
+    result = req("/modules/status")
+    return result if (result.get("applied") and result.get("revision") == expected
+                      and result["modules"].get(module) == status
+                      and result.get("module_revisions", {}).get(module) == expected) else None
+
+media = req("/modules/media", {"module": "emby", "operation": "add",
+    "name": "CI offline", "url": "https://example.org", "username": "ci-only",
+    "password": "ci-only", "interval_days": "10", "time_range": "23:59",
+    "revision": state["desired"]})
+worker = until(lambda: module_ready(media["revision"], "emby", "active"))
+assert worker["pid"] == pid
+removed = req("/modules/media", {"module": "emby", "operation": "remove",
+    "index": 0, "revision": worker["desired"]})
+worker = until(lambda: module_ready(removed["revision"], "emby", "idle"))
+assert worker["pid"] == pid
+# A loopback-only target is never a real external notification destination.
+notice = req("/modules/change", {"module": "notifier", "enabled": True,
+    "method": "apprise", "apprise_uri": "json://127.0.0.1:9", "revision": worker["desired"]})
+worker = until(lambda: module_ready(notice["revision"], "notifier", "active"))
+assert worker["pid"] == pid
+notice = req("/modules/change", {"module": "notifier", "enabled": False,
+    "revision": worker["desired"]})
+worker = until(lambda: module_ready(notice["revision"], "notifier", "disabled"))
+assert worker["pid"] == pid
+# Global configuration and bot override apply without replacing the worker.
+global_settings = req("/sites/save", {"module": "checkiner_global",
+    "revision": worker["desired"], "updates": {"retries": "2", "timeout": "150"}})
+state = until(lambda: ready(global_settings["revision"], 1))
+assert state["pid"] == pid
+assert tomllib.loads(req("/config/current"))["checkiner"]["retries"] == 2
+new = req("/sites/save", {**site_request, "revision": state["desired"],
+    "updates": {"bot_username": "@NewCheckinBot"}})
+state = until(lambda: ready(new["revision"], 1))
+assert state["pid"] == pid
+assert tomllib.loads(req("/config/current"))["checkiner"]["bibi"]["bot_username"] == "NewCheckinBot"
+new = req("/sites/save", {**site_request, "revision": state["desired"],
+    "updates": {"bot_username": ""}})
+state = until(lambda: ready(new["revision"], 1))
+assert state["pid"] == pid
+assert until(lambda: req("/modules/status").get("applied"))
 snapshot.write_text(json.dumps({"revision": state["revision"], "instance": state["instance"],
                                 "next": state["sites"][0]["next"]}))
 print("Docker Web smoke test passed: same PID, add/remove, unchanged schedule, invalid config, recovery")

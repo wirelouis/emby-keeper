@@ -23,7 +23,7 @@ docker run --rm "$image" --version
 # Import native OCR libraries on both CPU architectures, rather than merely
 # trusting dependency resolution. The existing app still uses the full stack.
 docker run --rm --entrypoint python "$image" -c 'import ddddocr, cv2, numpy, onnxruntime; print("Native OCR imports passed")'
-docker run -d --name ek-smoke -p 127.0.0.1:18180:1818 -e EK_WEBPASS="$SMOKE_WEBPASS" -v "$data:/app" "$image" -c
+docker run -d --name ek-smoke -p 127.0.0.1:18180:1818 -e EK_WEBPASS="$SMOKE_WEBPASS" -v "$data:/app" "$image" -c -e
 python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json"
 docker restart ek-smoke
 python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json" --after-restart

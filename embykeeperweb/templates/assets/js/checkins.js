@@ -12,14 +12,15 @@ const today=()=> (state.at||"").slice(0,10);
 const last=r=>(r?.history||[]).slice(-1)[0];
 const rows=()=> (state.sites||[]).filter(r=>r.account===$("account").value);
 const canEdit=()=> !!(state.applied&&state.accounts?.some(a=>a.id===$("account").value&&a.enabled)&&!busy&&!pending);
+const canGlobal=()=>!!(state.available&&state.desired&&!busy&&!pending);
 const canConfigure=()=>!!(state.available&&state.desired&&$("account").value&&!busy&&!pending);
 function savedSite(result,target){
   if(!result.changed)return;
   undo=null;
   if(state.applied){
     pending={account:target.account,before:target.revision,revision:result.revision,changes:[],at:Date.now(),siteEdit:true};
-    $("notice").textContent="站点参数已写入配置，等待运行进程确认…";
-  }else $("notice").textContent="站点参数已保存，请检查运行状态";
+    $("notice").textContent="签到设置已保存，等待运行进程确认…";
+  }else $("notice").textContent="签到设置已保存，请检查运行状态";
   render();refresh();
 }
 function editSite(site,name,account=$("account").value){
@@ -93,7 +94,7 @@ function updateRow(entry,r){
   entry.toggle.disabled=!canEdit();entry.toggle.setAttribute("aria-label","停用 "+r.site);
 }
 function render(){
-  syncAccounts();setStatus();$("manage").disabled=!canEdit();
+  syncAccounts();setStatus();$("manage").disabled=!canEdit();$("checkin-global").disabled=!canGlobal();
   $("configure-sites").hidden=canEdit()||!canConfigure();
   $("undo").hidden=!undo||undo.account!==$("account").value;$("undo").disabled=!canEdit();
   const all=rows(), groups={success:0,failed:0,pending:0};
@@ -232,6 +233,7 @@ async function refresh(){
   finally{refreshing=false;}
 }
 $("manage").onclick=openCatalog;
+$("checkin-global").onclick=()=>{if(canGlobal())SiteEditor.open({module:"checkiner_global",revision:state.desired},"签到统一设置",savedSite);};
 $("configure-sites").onclick=()=>{if(canConfigure())SiteEditor.openList({module:"checkiner",account:$("account").value,revision:state.desired},"签到站点配置",savedSite);};
 $("account").onchange=()=>{filter="all";undo=null;render();};
 $("search").oninput=render;

@@ -13,6 +13,7 @@ except ImportError:
     import tomli as tomllib
 
 from .runtime import account_id
+from .checkin_target import normalize_bot_username
 from .schema import Config, CheckinerConfig, RegistrarConfig
 from .web_runtime import validate_interval, validate_time_range
 
@@ -38,8 +39,17 @@ MEDIA_FIELDS = [
 ]
 FIELDS = {
     "checkiner": [
+        ("bot_username", "Bot 用户名 / ID", "bot", "例如 @ExampleBot；留空恢复内置目标"),
         ("time_range", "签到时间", "text", "例如 12:00 或 <11:00,23:00>"),
         ("interval_days", "签到间隔（天）", "schedule", "例如 1 或 <1,3>"),
+    ],
+    "checkiner_global": [
+        ("time_range", "默认签到时间", "text", "例如 12:00 或 <11:00,23:00>"),
+        ("interval_days", "默认签到间隔（天）", "schedule", "例如 1 或 <1,3>"),
+        ("retries", "重试次数", "int", "0 表示不重试"),
+        ("timeout", "签到超时（秒）", "int", "必须大于 0"),
+        ("concurrency", "每账号并发数", "int", "必须大于 0"),
+        ("random_start", "随机启动延迟（分钟）", "int", "0 表示不延迟"),
     ],
     "monitor": [],
     "messager": [],
@@ -209,7 +219,70 @@ def select_target(doc, cfg, body, create=False):
     raise ValueError("服务类型无效")
 
 
+# These old top-level keys override the new table in Config.handle_aliases.
+# Update/remove only the aliases belonging to a field being edited.
+CHECKIN_ALIASES = {
+    "time_range": "time", "retries": "retries", "timeout": "timeout",
+    "concurrency": "concurrent", "random_start": "random",
+}
+
+
+def global_checkin_view(raw):
+    cfg = Config.model_validate(tomllib.loads(raw))
+    settings = cfg.checkiner or CheckinerConfig()
+    defaults = CheckinerConfig()
+    fields = []
+    for key, label, kind, hint in FIELDS["checkiner_global"]:
+        value = getattr(settings, key)
+        default = getattr(defaults, key)
+        fields.append({"key": key, "label": label, "kind": kind,
+                       "value": str(value) if value is not None else "",
+                       "hint": f"默认：{default}；{hint}", "present": True})
+    return {"path": "checkiner", "scope": "shared", "fields": fields,
+            "extra": "", "module": "checkiner_global", "allow_extra": False}
+
+
+def apply_global_checkin(raw, body):
+    doc = tomlkit.parse(raw)
+    original = Config.model_validate(tomllib.loads(raw))
+    updates = body.get("updates", {})
+    types = {key: kind for key, _, kind, _ in FIELDS["checkiner_global"]}
+    if not isinstance(updates, dict) or set(updates) - set(types) or "extra" in body:
+        raise ValueError("全局签到设置仅允许修改六个常用字段")
+    if not updates:
+        return raw
+    for key, text in updates.items():
+        value = decode_field(types[key], text)
+        if value is not None:
+            if key == "time_range":
+                validate_time_range(value)
+            elif key == "interval_days":
+                validate_interval(str(value))
+            elif type(value) is not int or value < (1 if key in ("timeout", "concurrency") else 0):
+                raise ValueError("签到数值参数超出有效范围")
+        if "checkiner" not in doc:
+            doc["checkiner"] = tomlkit.table()
+        section = doc["checkiner"]
+        alias = CHECKIN_ALIASES.get(key)
+        # Existing aliases have priority: remove only this alias so the
+        # canonical setting is effective, including when resetting to default.
+        if alias:
+            doc.pop(alias, None)
+        if value is None:
+            section.pop(key, None)
+        else:
+            patch_value(section, key, value)
+    result = tomlkit.dumps(doc)
+    candidate = Config.model_validate(tomllib.loads(result))
+    # Never change account-specific configuration or per-site nested tables.
+    if candidate.telegram != original.telegram:
+        raise ValueError("全局设置不能修改账号配置")
+    return result
+
+
 def editor_view(raw, body):
+    if body.get("module") == "checkiner_global":
+        return global_checkin_view(raw)
     doc = tomlkit.parse(raw)
     cfg = Config.model_validate(tomllib.loads(raw))
     target, path, scope, specs, defaults = select_target(doc, cfg, body)
@@ -242,6 +315,8 @@ def decode_field(kind, text):
         raise ValueError("参数值无效")
     if kind == "secret":
         return text
+    if kind == "bot":
+        return normalize_bot_username(text) if text.strip() else None
     if not text.strip():
         return None
     if kind == "bool":
@@ -274,6 +349,8 @@ def patch_value(table, key, value):
 
 
 def validate_target(module, values, changed, cfg):
+    if module == "checkiner" and "bot_username" in values:
+        normalize_bot_username(values["bot_username"])
     if module in ("checkiner", *MEDIA_MODULES):
         if "interval_days" in changed and "interval_days" in values:
             validate_interval(str(values["interval_days"]))
@@ -324,6 +401,8 @@ def validate_target(module, values, changed, cfg):
 
 
 def apply_editor(raw, body):
+    if body.get("module") == "checkiner_global":
+        return apply_global_checkin(raw, body)
     doc = tomlkit.parse(raw)
     cfg = Config.model_validate(tomllib.loads(raw))
     target, _, _, specs, _ = select_target(doc, cfg, body)

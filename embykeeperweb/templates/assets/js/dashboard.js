@@ -3,14 +3,14 @@
 const {$,el,api,toast,button,poll,closeDialog,status,prefix}=EK;
 const meta={
   checkiner:{name:"Telegram 签到",desc:"管理签到站点和计划，支持热更新。"},
-  emby:{name:"Emby 保活",desc:"管理媒体账号及播放保活计划。"},
+  emby:{name:"Emby 保活",desc:"管理媒体账号及播放保活计划，支持热更新。"},
   subsonic:{name:"Subsonic 保活",desc:"管理音乐服务器账号及保活计划。"},
   monitor:{name:"群组监控",desc:"按 Telegram 账号设置群组监控功能。"},
   messager:{name:"自动水群",desc:"管理已配置的自动消息任务。"},
   registrar:{name:"自动注册",desc:"管理原有注册器及注册站点。"},
-  notifier:{name:"消息通知",desc:"配置 Telegram / Apprise 通知方式。"}
+  notifier:{name:"消息通知",desc:"配置 Telegram / Apprise 通知方式，支持热更新。"}
 };
-const statuses={active:["任务活动中","good"],idle:["任务空闲 / 已结束",""],stopped:["任务已停止","bad"],error:["任务异常","bad"],not_loaded:["启动参数未加载",""],disabled:["未启用",""],unavailable:["初始化未成功","bad"]};
+const statuses={updating:["正在应用配置","wait"],active:["任务活动中","good"],idle:["任务空闲 / 已结束",""],stopped:["任务已停止","bad"],error:["任务异常","bad"],not_loaded:["启动参数未加载",""],disabled:["未启用",""],unavailable:["初始化未成功","bad"]};
 let state={},busy=false,selected=null,edit=null,gridSig="",rowsSig="",refreshing=false,restartInstance=null,restartAt=0,awaitRevision=null;
 const enabledRows=key=>key==="emby"||key==="subsonic"?(state.settings?.[key]||[]):(state.settings?.telegram||[]);
 function configuredCount(key){
@@ -26,7 +26,7 @@ function drawStatus(){
   else if(state.available===undefined)status(null,"正在读取运行状态","正在连接服务…","wait");
   else if(!state.available)status(null,"当前部署模式不支持可视化配置","仍可使用高级配置及运行日志。","wait");
   else if(restartInstance)status(null,"正在重启","等待新运行进程确认设置…","wait");
-  else if(state.restart_required)status(null,"配置已保存，等待应用","非签到功能的设置需要重启运行进程。","wait");
+  else if(state.restart_required)status(null,"配置已保存，等待应用","部分设置需要重启运行进程。","wait");
   else if(issue)status(null,"配置异常",issue,"bad");
   else if(state.applied)status(null,"运行进程已确认当前配置","各模块的实际任务状态见下方；不代表每次业务操作均已成功。","good");
   else if(!state.online)status(null,state.process_running?"运行进程正在启动":"运行进程未连接","请检查运行日志，必要时重启。","wait");
@@ -100,7 +100,8 @@ function drawRows(){
   const sig=JSON.stringify([selected,data,state.desired,busy,!!restartInstance,state.available]);
   if(sig===rowsSig)return;rowsSig=sig;
   $("module-title").textContent=m.name;$("module-description").textContent=m.desc;
-  const media=["emby","subsonic"].includes(selected);
+  $("module-note").textContent=["emby","notifier"].includes(selected)?"保存后自动应用，无需重启运行进程。":"此服务的设置保存后需重启运行进程。";
+   const media=["emby","subsonic"].includes(selected);
   $("add-media").hidden=!media;$("add-media").disabled=!settingsReady();
   const container=$("module-rows");container.replaceChildren();
   if(selected==="notifier"){
@@ -146,7 +147,7 @@ function openEditor(module,r,adding=false){
   edit={module,row:r,adding,revision:state.desired};const fields=$("edit-fields");fields.replaceChildren();
   $("edit-title").textContent=adding?"添加 "+meta[module].name+" 账号":"编辑 "+meta[module].name;
   $("edit-subtitle").textContent=r?.name||"";
-  $("edit-hint").textContent="修改将在保存后等待重启，原运行进程不会自动重启。";
+  $("edit-hint").textContent=["emby","notifier"].includes(module)?"保存后自动应用，无需重启。":"修改将在保存后等待重启，原运行进程不会自动重启。";
   if(adding){
     const url=field("服务器地址","media-url","","https://example.com");url.input.required=true;
     const username=field("用户名","media-user");username.input.required=true;username.input.autocomplete="off";
@@ -195,7 +196,7 @@ async function saveEditor(e){
   finally{busy=false;$("edit-save").disabled=false;refresh();}
 }
 async function removeMedia(module,row){
-  if(!settingsReady()||!confirm("移除 "+row.name+" 的账号配置？保存后需要重启应用。"))return;
+  if(!settingsReady()||!confirm("移除 "+row.name+" 的账号配置？"+(module==="emby"?"保存后自动应用。":"保存后需要重启应用。")))return;
   busy=true;draw();
   try{const r=await api("/modules/media",{module,operation:"remove",index:row.index,revision:state.desired});awaitRevision=r.revision;toast("账号配置已移除，请按提示应用");}
   catch(e){toast(e.message,true);}finally{busy=false;refresh();}
