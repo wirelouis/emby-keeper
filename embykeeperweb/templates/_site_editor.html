@@ -1,6 +1,6 @@
 
 <dialog id="site-editor-dialog" class="site-editor-dialog" aria-labelledby="site-editor-title">
-  <div class="dialog-head"><div><h2 id="site-editor-title">编辑设置</h2><p class="muted" id="site-editor-path"></p></div><button type="button" class="btn ghost" id="site-editor-close">关闭</button></div>
+  <div class="dialog-head"><div><h2 id="site-editor-title">编辑设置</h2></div><button type="button" class="btn ghost" id="site-editor-close">关闭</button></div>
   <form id="site-editor-form" style="display:contents">
     <div class="dialog-body">
       <div id="site-editor-message" class="section-note" role="status"></div>
@@ -11,6 +11,7 @@
         <p class="hint">每行填写 key = value，无需填写模块或站点名称。子表使用相对名称。上方已有的字段无需重复填写。删除参数会移除该项设置。</p>
       </details>
       <p class="hint" id="site-editor-hint" hidden></p>
+      <details class="template-details"><summary>配置路径</summary><p class="muted mono" id="site-editor-path"></p></details>
       <p id="site-editor-error" class="editor-error" role="alert" hidden></p>
     </div>
     <div class="dialog-foot"><span class="muted"></span><div class="actions"><button type="button" class="btn" id="site-editor-cancel">取消</button><button type="submit" class="btn primary" id="site-editor-save" disabled>保存</button></div></div>
