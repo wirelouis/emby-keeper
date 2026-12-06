@@ -9,6 +9,7 @@ from pathlib import Path
 from loguru import logger
 
 from embykeeper.config import config
+from embykeeper.checkin_target import normalize_bot_username
 from embykeeper.schedule import Scheduler
 from embykeeper.runinfo import RunContext, RunStatus
 from embykeeper.runtime import account_id, read_json, write_json
@@ -72,6 +73,8 @@ class CheckinerManager:
                 detail = settings.get_site_config(site)
                 if not isinstance(detail, dict):
                     raise ValueError(f"站点 {site} 的配置必须是表格")
+                if "bot_username" in detail:
+                    normalize_bot_username(detail["bot_username"])
                 key = (a.phone, site, cls.__name__)
                 # Compare actual settings, not class identity (templates create classes).
                 signature = (a.model_dump(exclude={"site", "checkiner_config"}),
