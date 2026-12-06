@@ -8,7 +8,7 @@ from contextlib import redirect_stdout
 async def resolve(payload):
     from embykeeper.config import config
     from embykeeper.schema import Config
-    from .dynamic import get_names, get_cls
+    from .dynamic import get_names, get_cls, extract
 
     module = payload.get("module")
     names = payload.get("names")
@@ -19,6 +19,13 @@ async def resolve(payload):
         raise ValueError("Invalid selection")
     config.set(Config())
     classes = get_cls(module, names=names, strict=True)
+    if payload.get("bot_defaults") and module == "checkiner":
+        defaults = []
+        for cls in extract(classes):
+            target = getattr(cls, "bot_username", None)
+            if isinstance(target, (str, int)) and target not in defaults:
+                defaults.append(target)
+        return {"bot_defaults": defaults}
     selected = {}
     for cls in classes:
         name = getattr(cls, "templ_name", None) or cls.__module__.rsplit(".", 1)[-1]
