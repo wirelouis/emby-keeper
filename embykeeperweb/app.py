@@ -41,6 +41,7 @@ from embykeeper.cache import cache as ek_cache
 from embykeeper.schema import Config
 from embykeeper.runtime import atomic_write, read_json, write_json, revision, account_id
 from embykeeper.web_runtime import MODULES, module_summary, validate_interval, validate_time_range
+from embykeeper.site_config import editor_view, apply_editor, catalog_context
 
 from . import __version__
 
@@ -578,6 +579,101 @@ def modules_media():
     except Exception as exc:
         logger.warning("媒体账号修改失败: {}", type(exc).__name__)
         return jsonify({"error": "媒体账号设置无效，请检查地址、账号和执行时间"}), 400
+
+
+def scoped_response(payload, code=200):
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response, code
+
+
+def scoped_config_request():
+    if not is_authenticated():
+        return None, None, scoped_response({"error": "请先登录"}, 401)
+    local = app.config.get("local_config")
+    body = request.get_json(silent=True)
+    if not local:
+        return None, None, scoped_response({"error": "当前部署方式不支持"}, 409)
+    if not isinstance(body, dict):
+        return None, None, scoped_response({"error": "请求格式无效"}, 400)
+    return local, body, None
+
+
+@bp.route("/sites/editor", methods=["POST"])
+def site_editor():
+    local, body, error = scoped_config_request()
+    if error:
+        return error
+    try:
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return scoped_response({"error": "配置已变化，请刷新后重新编辑"}, 409)
+            result = editor_view(raw.decode("utf-8"), body)
+        return scoped_response({**result, "revision": revision(raw)})
+    except Exception as exc:
+        logger.warning("站点配置读取失败: {}", type(exc).__name__)
+        return scoped_response({"error": "无法读取所选站点配置，请检查高级配置"}, 400)
+
+
+@bp.route("/sites/save", methods=["POST"])
+def site_save():
+    local, body, error = scoped_config_request()
+    if error:
+        return error
+    try:
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return scoped_response({"error": "配置已变化，请刷新后重新编辑"}, 409)
+            data = apply_editor(raw.decode("utf-8"), body).encode("utf-8")
+            if data != raw:
+                atomic_write(local, data)
+        return scoped_response({"saved": True, "changed": data != raw, "revision": revision(data)})
+    except Exception as exc:
+        # Validation exceptions can contain the actual password or other settings.
+        # Never include arbitrary exceptions or submitted TOML in logs or responses.
+        logger.warning("站点配置保存失败: {}", type(exc).__name__)
+        return scoped_response({"error": "参数无效，未写入配置。请检查字段类型、时间范围及 TOML 语法"}, 400)
+
+
+@bp.route("/sites/catalog", methods=["POST"])
+def site_catalog():
+    local, body, error = scoped_config_request()
+    if error:
+        return error
+    try:
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return scoped_response({"error": "配置已变化，请刷新后重新打开"}, 409)
+            context = catalog_context(raw.decode("utf-8"), body)
+        # No credentials or site configuration values are sent to the subprocess.
+        result = run_subprocess(
+            [sys.executable, "-m", "embykeeper.telegram.site_catalog"],
+            input=json.dumps({"module": context["module"], "names": context["names"]}),
+            capture_output=True, text=True, timeout=25,
+        )
+        if result.returncode:
+            return scoped_response({"error": "站点目录暂不可用"}, 503)
+        resolved = json.loads(result.stdout)
+        if "error" in resolved:
+            # Keep explicit configured names editable even when adapter resolution fails.
+            sites = [{"site": name, "name": name, "selected": None} for name in
+                     sorted(set(context["configured"]) | {n for n in context["names"] or []
+                         if not n.startswith(("+", "-")) and n not in ("all", "sgk")})]
+            return scoped_response({"sites": sites, "configured": context["configured"], "warning": resolved["error"],
+                                    "scope": context["scope"], "revision": revision(raw)})
+        sites = {r["site"]: r for r in resolved["sites"]}
+        for name in context["configured"]:
+            sites.setdefault(name, {"site": name, "name": name, "selected": False})
+        return scoped_response({"sites": list(sites.values()), "configured": context["configured"],
+                                "scope": context["scope"], "revision": revision(raw)})
+    except TimeoutExpired:
+        return scoped_response({"error": "站点目录解析超时"}, 503)
+    except Exception as exc:
+        logger.warning("站点目录读取失败: {}", type(exc).__name__)
+        return scoped_response({"error": "无法读取站点目录，请检查配置"}, 400)
 
 
 @bp.route("/config/restore", methods=["POST"])
