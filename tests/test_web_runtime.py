@@ -45,3 +45,13 @@ def test_schedule_validation():
         validate_time_range(value)
     with pytest.raises(ValueError):
         validate_time_range("not-a-time")
+
+
+def test_emby_and_notifier_changes_are_hot_reloadable():
+    old, new = config(), config()
+    new.emby.account[0].name = "changed"
+    new.notifier.enabled = True
+    validate_hot_change(old, new)
+    new.subsonic.concurrency = 3
+    with pytest.raises(ValueError, match=RESTART_REQUIRED):
+        validate_hot_change(old, new)
