@@ -1,6 +1,13 @@
+# Browser libraries are static files; build them on the host architecture.
+FROM --platform=$BUILDPLATFORM node:22-bookworm-slim AS web-assets
+WORKDIR /ui
+COPY scripts/build-web-assets.sh /ui/build-web-assets.sh
+RUN sh /ui/build-web-assets.sh /out
+
 FROM python:3.11-bookworm AS builder
 WORKDIR /src
 COPY . .
+COPY --from=web-assets /out/ embykeeperweb/templates/assets/vendor/
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/python -m pip install --no-cache-dir -U pip setuptools wheel \
     && /opt/venv/bin/python -m pip install --no-cache-dir .

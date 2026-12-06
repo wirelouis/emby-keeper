@@ -1,19 +1,33 @@
 <!doctype html>
-<html lang="zh-CN" data-prefix="{{ prefix }}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><title>{% block title %}Embykeeper{% endblock %}</title>
+<html lang="zh-CN" data-prefix="{{ prefix }}" data-local="{{ 'true' if local_web else 'false' }}">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}Embykeeper{% endblock %}</title>
+<link rel="icon" type="image/svg+xml" href="{{ prefix }}/assets/img/brand.svg">
+{% block head %}{% endblock %}
 <link rel="stylesheet" href="{{ prefix }}/assets/css/workspace.css">
-</head><body>
-<header class="topbar"><div class="nav-inner">
-<a class="brand" href="{{ prefix }}/dashboard"><span class="brand-icon" aria-hidden="true">EK</span> Embykeeper</a>
-<nav aria-label="主导航">
-<a href="{{ prefix }}/dashboard" {% if page == "dashboard" %}aria-current="page"{% endif %}>概览</a>
-<a href="{{ prefix }}/checkins" {% if page == "checkins" %}aria-current="page"{% endif %}>签到管理</a>
-<a href="{{ prefix }}/console">运行日志</a>
-<a href="{{ prefix }}/config">高级配置</a>
-</nav></div></header>
-<main class="workspace">{% block content %}{% endblock %}</main>
+</head>
+<body class="{% if page == 'login' or (page == 'not_found' and not current_user.is_authenticated) %}auth-page{% else %}app-page{% endif %}{% if page == 'not_found' %} error-page{% endif %}">
+<a class="skip-link" href="#main-content">跳转到主要内容</a>
+<header class="topbar">
+  <div class="nav-inner">
+    <a class="brand" href="{{ prefix }}/" aria-label="Embykeeper 首页"><img src="{{ prefix }}/assets/img/brand.svg" width="34" height="34" alt=""><span class="brand-wordmark"><span>Embykeeper</span><span class="brand-version">{{ version }}</span></span></a>
+    {% if page != 'login' and current_user.is_authenticated %}
+    <nav aria-label="主导航" class="app-nav">
+      <a href="{{ prefix }}/dashboard" {% if page == 'dashboard' %}aria-current="page"{% endif %}>概览</a>
+      <a href="{{ prefix }}/checkins" {% if page == 'checkins' %}aria-current="page"{% endif %}>签到管理</a>
+      <a href="{{ prefix }}/console" {% if page == 'console' %}aria-current="page"{% endif %}>运行日志</a>
+      <a href="{{ prefix }}/config" {% if page == 'config' %}aria-current="page"{% endif %}>高级配置</a>
+    </nav>
+    {% endif %}
+  </div>
+</header>
+<main class="workspace" id="main-content" tabindex="-1">{% block content %}{% endblock %}</main>
+<footer class="site-footer"><span>Embykeeper</span><a href="https://github.com/wirelouis/emby-keeper" target="_blank" rel="noopener noreferrer">项目主页</a></footer>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="{{ prefix }}/assets/js/workspace.js"></script>
 {% block scripts %}{% endblock %}
-</body></html>
+</body>
+</html>

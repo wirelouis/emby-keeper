@@ -31,7 +31,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
-      - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config}.js; do node --check "$f"; done
+      - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config,console,login}.js; do node --check "$f"; done
 
   docker-smoke:
     needs: test
@@ -58,6 +58,7 @@ jobs:
       - name: Test local Docker console
         env:
           SMOKE_WEBPASS: test-only-ci-password
+          UI_ARTIFACT_DIR: ui-test-artifacts
         run: |
           set -eu
           data="$(mktemp -d)"
@@ -77,6 +78,14 @@ jobs:
           docker restart ek-smoke
           python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json" --after-restart
           python tests/browser_smoke.py http://127.0.0.1:18180
+      - name: Upload UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-ui-previews
+          path: ui-test-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
