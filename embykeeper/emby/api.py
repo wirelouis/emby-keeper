@@ -613,12 +613,17 @@ class Emby:
         stream_task = asyncio.create_task(stream())
         rt = random.uniform(5, 10)
         self.log.info(f'开始模拟加载视频 "{truncate_str(iname, 10)}" ({rt:.0f} 秒).')
-        await asyncio.sleep(rt)
-        self.log.info(f'开始发送视频 "{truncate_str(iname, 10)}" 发送进度.')
-        Emby.playing_count += 1
+        counted = False
+        started = False
+        t = time
         try:
+            await asyncio.sleep(rt)
+            self.log.info(f'开始发送视频 "{truncate_str(iname, 10)}" 发送进度.')
+            Emby.playing_count += 1
+            counted = True
             await asyncio.sleep(random.uniform(1, 3))
             try:
+                started = True
                 resp = await self._request(
                     method="POST",
                     path="/Sessions/Playing",
@@ -662,8 +667,20 @@ class Emby:
                     self.log.debug(f"播放状态设定错误: {e}")
                     progress_errors += 1
             await asyncio.sleep(random.uniform(1, 3))
+        except asyncio.CancelledError:
+            # A hot reload must not leave a streaming session running.
+            if started:
+                try:
+                    await asyncio.wait_for(self._request(
+                        method="POST", path="/Sessions/Playing/Progress",
+                        json=get_playing_data(int((time - t) * 10000000), stop=True),
+                    ), 5)
+                except Exception:
+                    self.log.debug("配置更新时未能向服务器确认停止播放.")
+            raise
         finally:
-            Emby.playing_count -= 1
+            if counted:
+                Emby.playing_count -= 1
             stream_task.cancel()
             try:
                 await stream_task
