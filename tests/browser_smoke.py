@@ -1,24 +1,44 @@
 """Browser interaction checks on the real Docker console; no real account login."""
 import os
 import sys
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright, expect
 
 base = sys.argv[1].rstrip("/")
 password = os.environ["SMOKE_WEBPASS"]
+artifacts = Path(os.environ.get("UI_ARTIFACT_DIR", "ui-test-artifacts"))
+artifacts.mkdir(parents=True, exist_ok=True)
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page(viewport={"width": 1200, "height": 800})
+    # A Docker Web UI should work without any third-party browser requests.
+    external = []
+    def only_local(route):
+        if route.request.url.startswith(base + "/"):
+            route.continue_()
+        else:
+            external.append(route.request.url)
+            route.abort()
+    page.route("**/*", only_local)
     page.set_default_timeout(30000)
     errors = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.goto(base + "/login")
+    expect(page.locator(".auth-card")).to_be_visible()
+    page.locator("#password-toggle").click()
+    expect(page.locator("#password")).to_have_attribute("type", "text")
+    page.locator("#password-toggle").click()
+    expect(page.locator("#password")).to_have_attribute("type", "password")
+    page.screenshot(path=str(artifacts / "login-light.png"))
     page.locator("input[type=password]").fill(password)
     page.locator("button[type=submit]").click()
     page.wait_for_url("**/dashboard")
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
     expect(page.locator("#module-grid .module-card")).to_have_count(7)
+    expect(page.locator("nav [aria-current=page]")).to_have_text("概览")
+    page.screenshot(path=str(artifacts / "overview-light.png"), full_page=True)
     page.get_by_role("link", name="签到管理", exact=True).first.click()
     expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
     expect(page.locator("#total")).to_have_text("0")
@@ -32,6 +52,7 @@ with sync_playwright() as p:
     page.locator("#catalog-save").click()
     expect(page.locator("#total")).to_have_text("2", timeout=60000)
     expect(page.locator("#status-title")).to_have_text("当前签到配置已生效")
+    page.screenshot(path=str(artifacts / "checkins-light.png"), full_page=True)
     # Polling must not recreate focused controls.
     page.locator("#search").fill("bibi")
     page.locator("#search").focus()
@@ -77,6 +98,57 @@ with sync_playwright() as p:
     page.locator("#restore").click()
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
     expect(page.locator("#module-rows")).not_to_contain_text("CI dummy")
+    # Verify the unified shell and actual CodeMirror editor on the same running worker.
+    state = page.request.get(base + "/modules/status").json()
+    pid = state["pid"]
+    page.get_by_role("link", name="高级配置", exact=True).first.click()
+    expect(page.locator("#status-title")).to_have_text("配置已加载")
+    expect(page.locator("nav [aria-current=page]")).to_have_text("高级配置")
+    expect(page.locator(".CodeMirror")).to_be_visible()
+    original = page.evaluate("document.querySelector('.CodeMirror').CodeMirror.getValue()")
+    page.evaluate("(text) => document.querySelector('.CodeMirror').CodeMirror.setValue(text)", original + "\\n# UI smoke test\\n")
+    expect(page.locator("#dirty-indicator")).to_be_visible()
+    page.locator("#save-btn").click()
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
+    expect(page.locator("#dirty-indicator")).not_to_be_visible()
+    page.evaluate("(text) => document.querySelector('.CodeMirror').CodeMirror.setValue(text)", original)
+    page.locator("#save-btn").click()
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
+    page.evaluate("document.querySelector('.CodeMirror').CodeMirror.setValue('[invalid')")
+    page.locator("#save-btn").click()
+    expect(page.locator("#status-title")).to_have_text("保存失败")
+    expect(page.locator("#dirty-indicator")).to_be_visible()
+    page.locator("#reload-btn").click()
+    expect(page.locator("#status-title")).to_have_text("配置已加载")
+    expect(page.locator("#dirty-indicator")).not_to_be_visible()
+    page.set_viewport_size({"width": 1200, "height": 800})
+    page.screenshot(path=str(artifacts / "config-light.png"), full_page=True)
+    page.get_by_role("link", name="运行日志", exact=True).first.click()
+    expect(page.locator("nav [aria-current=page]")).to_have_text("运行日志")
+    expect(page.locator(".xterm")).to_be_visible()
+    expect(page.locator("#status-title")).to_have_text("终端已连接", timeout=60000)
+    page.locator("#log-search").fill("Embykeeper")
+    expect(page.locator("#search-next")).to_be_enabled()
+    page.locator("#search-next").click()
+    page.locator("#log-bottom").click()
+    page.screenshot(path=str(artifacts / "logs-light.png"), full_page=True)
+    assert page.request.get(base + "/modules/status").json()["pid"] == pid
+    # The same four-page navigation, asset isolation and responsive layout in both themes.
+    for color in ("light", "dark"):
+        page.emulate_media(color_scheme=color)
+        for width in (320, 390, 1200):
+            page.set_viewport_size({"width": width, "height": 844})
+            for path, label in (("/dashboard", "概览"), ("/checkins", "签到管理"),
+                                ("/console", "运行日志"), ("/config", "高级配置")):
+                page.goto(base + path)
+                expect(page.locator("nav [aria-current=page]")).to_have_text(label)
+                expect(page.locator(".topbar")).to_be_visible()
+                assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (path, width, color)
+                if width == 390 and color == "dark":
+                    page.screenshot(path=str(artifacts / (path[1:] + "-mobile-dark.png")), full_page=True)
+    page.goto(base + "/no-such-ui-page")
+    expect(page.get_by_role("heading", name="找不到该页面")).to_be_visible()
+    assert not external, external
     assert not errors, errors
     browser.close()
-print("Browser interaction tests passed: dashboard, bulk selection, focus retention, undo, history, mobile, staged settings and restore")
+print("Browser interaction tests passed: all pages, local assets, config editing, terminal, light/dark and mobile, previous checkin regression coverage")
