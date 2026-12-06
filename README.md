@@ -39,7 +39,7 @@ services:
 
 「签到管理」支持批量搜索选择、启停、单站立即签到、撤销最近变更、运行时间及最近 30 次记录。站点增减只修改当前账号的签到列表，无需重启；首次修改会将继承的默认站点解析为显式列表。非签到设置保存后保留旧进程，需在概览页确认重启后应用。配置生效以进程确认的版本为准；上次有效配置可在异常时恢复。模块任务活动中不代表业务操作全部成功。不要将配置、会话或 .ek-runtime 提交到 Git。
 
-镜像更新：`docker compose pull && docker compose up -d`。主分支仅在 CI 与 Docker 冒烟测试通过后发布 AMD64/ARM64 镜像至 GHCR。首次发布后如包为私有，请在 GitHub Packages 中设置可见性或登录 GHCR。开发分支不发布 `latest`。
+镜像更新：`docker compose pull && docker compose up -d`。开发 PR 仅执行轻量代码检查及单元测试；合并主分支后，AMD64 与 ARM64 在原生 Runner 上并行构建一次，以各自的固定摘要运行 Docker 冒烟测试（AMD64 另执行完整浏览器测试）。两架构通过后直接合并已测试的镜像索引，发布 `latest` 与 `sha-<完整提交SHA>`，不重复构建。任一架构测试失败，不会更新 `latest`。大型 Python 依赖单独分层，两架构的 BuildKit 缓存各自保存在 GHCR 的 `buildcache-amd64`、`buildcache-arm64` 标签；这些是内部构建缓存，不是可运行的镜像。首次构建建立缓存，后续应用更新可复用。首次发布后如包为私有，请在 GitHub Packages 中设置可见性或登录 GHCR。
 
 ## 功能
 
