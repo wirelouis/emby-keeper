@@ -77,9 +77,13 @@ class CheckinerManager:
                     normalize_bot_username(detail["bot_username"])
                 key = (a.phone, site, cls.__name__)
                 # Compare actual settings, not class identity (templates create classes).
-                signature = (a.model_dump(exclude={"site", "checkiner_config"}),
-                             settings.model_dump(exclude_none=True, exclude=set(settings.model_extra or {})),
-                             detail)
+                effective = settings.model_dump(exclude_none=True, exclude=set(settings.model_extra or {}))
+                for field in ("time_range", "interval_days"):
+                    if field in detail:
+                        effective[field] = detail[field]
+                if "time_range" in detail:
+                    effective["random_start"] = 0
+                signature = (a.model_dump(exclude={"site", "checkiner_config"}), effective, detail)
                 scheduler = Scheduler.from_str(
                     lambda ctx: None, str(detail.get("interval_days", settings.interval_days)),
                     detail.get("time_range", settings.time_range),
