@@ -140,15 +140,15 @@ def login_submit():
     password = request.form.get("password", "")
     webpass = os.environ.get("EK_WEBPASS", "")
     if not webpass:
-        emsg = "后台没有设置控制台密码, 无法登录."
+        emsg = "尚未设置管理密码，请检查部署配置中的 EK_WEBPASS。"
     elif sum(t > time.time() - 3600 for t in app.config["faillog"][-5:]) == 5:
-        emsg = "一小时内有过多次失败登录, 请稍后再试."
+        emsg = "登录失败次数过多，请稍后再试。"
     else:
         if password == webpass:
             login_user(DummyUser())
             return redirect(request.args.get("next") or url_for("main.index"))
         else:
-            emsg = "密码错误, 请重试."
+            emsg = "密码错误，请重试。"
             app.config["faillog"].append(time.time())
     return render_template("login.html", emsg=emsg, version=version, prefix=app.config["BASE_PREFIX"])
 
@@ -200,19 +200,19 @@ def config_save():
         return "Not authenticated", 401
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
-        return jsonify({"error": "请求格式无效"}), 400
+        return jsonify({"error": "请求格式有误，请刷新后重试。"}), 400
     data = body.get("config")
     # Parse with tomllib to get clean dict without comments
     try:
         clean_dict = tomllib.loads(data)
         Config.model_validate(clean_dict)
     except (TypeError, ValueError):
-        return jsonify({"error": "配置格式或字段无效"}), 400
+        return jsonify({"error": "配置有误，请检查参数和 TOML 格式。"}), 400
     if app.config.get("local_config"):
         with app.config["lock"]:
             local = app.config["local_config"]
             if body.get("revision") != revision(local.read_bytes()):
-                return jsonify({"error": "配置已变化，请重新加载后保存"}), 409
+                return jsonify({"error": "配置已更新，请重新读取后保存。"}), 409
             atomic_write(local, data.encode("utf-8"))
         return jsonify({"revision": revision(data.encode("utf-8")), "saved": True}), 200
     # Use tomlkit to convert back to TOML string
@@ -236,12 +236,12 @@ def local_status():
     local = app.config.get("local_config")
     proc = app.config.get("proc")
     if not local:
-        return {"available": False, "error": "签到面板目前仅支持本地 Docker 配置"}
+        return {"available": False, "error": "签到管理仅支持本地 Docker 部署。"}
     status = read_json(app.config["runtime_dir"] / "status.json", {}) or {}
     try:
         current = revision(local.read_bytes())
     except OSError:
-        return {"available": True, "online": False, "applied": False, "error": "配置文件暂不可读"}
+        return {"available": True, "online": False, "applied": False, "error": "无法读取配置文件，请稍后重试。"}
     try:
         fresh = 0 <= (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
     except (KeyError, ValueError, TypeError):
@@ -276,7 +276,7 @@ def checkin_status():
     status["restart_required"] = bool(worker.get("restart_required"))
     status["restore_available"] = bool(worker.get("restore_available"))
     if worker.get("online") and worker.get("modules", {}).get("checkiner") == "not_loaded":
-        status["error"] = "当前启动参数未加载签到模块"
+        status["error"] = "签到服务未启动，请检查启动设置。"
         status["applied"] = False
     response = jsonify(status)
     response.headers["Cache-Control"] = "no-store"
@@ -288,35 +288,35 @@ def checkin_status():
 def checkin_change():
     local = app.config.get("local_config")
     if not local:
-        return jsonify({"error": "当前部署方式不支持"}), 409
+        return jsonify({"error": "当前部署方式不支持此操作。"}), 409
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
-        return jsonify({"error": "请求格式无效"}), 400
+        return jsonify({"error": "请求格式有误，请刷新后重试。"}), 400
     changes = body.get("changes")
     if changes is None:
         changes = [{"site": body.get("site"), "enabled": body.get("enabled")}]
     if not isinstance(changes, list) or not 1 <= len(changes) <= 200:
-        return jsonify({"error": "站点选择无效"}), 400
+        return jsonify({"error": "站点选择有误，请重新选择。"}), 400
     for change in changes:
         if not isinstance(change, dict):
-            return jsonify({"error": "站点选择无效"}), 400
+            return jsonify({"error": "站点选择有误，请重新选择。"}), 400
         site = change.get("site")
         if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site) or site in ("all", "sgk"):
-            return jsonify({"error": "站点名称无效"}), 400
+            return jsonify({"error": "站点名称有误，请检查后重试。"}), 400
         if not isinstance(change.get("enabled"), bool):
-            return jsonify({"error": "启用状态无效"}), 400
+            return jsonify({"error": "启用状态有误，请重新选择。"}), 400
     try:
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+                return jsonify({"error": "配置已更新，请刷新后重试。"}), 409
             doc = tomlkit.parse(raw.decode("utf-8"))
             cfg = Config.model_validate(tomllib.loads(raw.decode("utf-8")))
             for i, a in enumerate(cfg.telegram.account or []):
                 if account_id(a.phone) != body.get("account"):
                     continue
                 if not a.enabled or not a.checkiner:
-                    return jsonify({"error": "请先启用账号签到功能"}), 409
+                    return jsonify({"error": "请先启用该账号的签到功能。"}), 409
                 names = a.site.checkiner if a.site and a.site.checkiner is not None else (
                     cfg.site.checkiner if cfg.site else None)
                 # Telegram adapters import asyncio-dependent libraries. Never import
@@ -328,12 +328,12 @@ def checkin_change():
                 )
                 if result.returncode:
                     logger.warning("签到站点校验子进程异常退出: {}", result.returncode)
-                    return jsonify({"error": "站点校验服务暂不可用"}), 503
+                    return jsonify({"error": "暂时无法检查站点，请稍后重试。"}), 503
                 try:
                     resolved = json.loads(result.stdout)
                 except ValueError:
                     logger.warning("签到站点校验子进程返回了无效响应")
-                    return jsonify({"error": "站点校验服务返回异常"}), 503
+                    return jsonify({"error": "站点检查失败，请稍后重试。"}), 503
                 if "error" in resolved:
                     return jsonify({"error": resolved["error"]}), 400
                 selected = resolved["selected"]
@@ -349,10 +349,10 @@ def checkin_change():
                 return jsonify({"saved": True, "revision": revision(data)})
             return jsonify({"error": "账号不存在"}), 404
     except TimeoutExpired:
-        return jsonify({"error": "站点校验超时，请稍后重试"}), 503
+        return jsonify({"error": "检查站点超时，请稍后重试。"}), 503
     except Exception as exc:
         logger.warning("签到配置修改失败: {}", type(exc).__name__)
-        return jsonify({"error": "站点配置无法校验或写入，请检查控制台"}), 400
+        return jsonify({"error": "无法保存站点设置，请查看运行日志。"}), 400
 
 
 @bp.route("/checkins/run", methods=["POST"])
@@ -360,14 +360,14 @@ def checkin_change():
 def checkin_run():
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
-        return jsonify({"error": "请求格式无效"}), 400
+        return jsonify({"error": "请求格式有误，请刷新后重试。"}), 400
     status = local_status()
     if not status.get("applied"):
-        return jsonify({"error": "运行进程未确认当前配置"}), 409
+        return jsonify({"error": "当前配置尚未生效，请稍后重试。"}), 409
     row = next((r for r in status["sites"] if all(r.get(k) == body.get(k)
                 for k in ("account", "site", "variant"))), None)
     if not row or row["running"] or not row.get("scheduled"):
-        return jsonify({"error": "站点未启用或正在执行"}), 409
+        return jsonify({"error": "站点未启用或正在签到。"}), 409
     cid = "command-" + uuid.uuid4().hex
     write_json(app.config["runtime_dir"] / (cid + ".json"),
                {**{k: row[k] for k in ("account", "site", "variant")},
@@ -386,7 +386,7 @@ def worker_status():
     try:
         desired = revision(local.read_bytes())
     except OSError:
-        return {"available": True, "online": False, "applied": False, "error": "配置文件暂不可读"}
+        return {"available": True, "online": False, "applied": False, "error": "无法读取配置文件，请稍后重试。"}
     try:
         fresh = 0 <= (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
     except (KeyError, ValueError, TypeError):
@@ -419,7 +419,7 @@ def modules_status():
             cfg = Config.model_validate(tomllib.loads(app.config["local_config"].read_text(encoding="utf-8")))
             state["settings"] = module_summary(cfg)
         except Exception:
-            state["config_error"] = "当前保存的配置无法解析，请修复或恢复上次有效配置"
+            state["config_error"] = "配置格式有误，请在高级配置中修复，或恢复上次生效的配置。"
     response = jsonify(state)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -435,18 +435,18 @@ def account_doc(doc, kind, index):
 def modules_change():
     local = app.config.get("local_config")
     if not local:
-        return jsonify({"error": "当前部署方式不支持"}), 409
+        return jsonify({"error": "当前部署方式不支持此操作。"}), 409
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
-        return jsonify({"error": "请求格式无效"}), 400
+        return jsonify({"error": "请求格式有误，请刷新后重试。"}), 400
     module, enabled = body.get("module"), body.get("enabled")
     if module not in MODULES or module == "checkiner" or not isinstance(enabled, bool):
-        return jsonify({"error": "模块或启用状态无效"}), 400
+        return jsonify({"error": "模块或启用状态有误，请重新选择。"}), 400
     try:
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+                return jsonify({"error": "配置已更新，请刷新后重试。"}), 409
             cfg = Config.model_validate(tomllib.loads(raw.decode("utf-8")))
             doc = tomlkit.parse(raw.decode("utf-8"))
             if module == "notifier":
@@ -518,10 +518,10 @@ def modules_change():
             atomic_write(local, data)
             return jsonify({"saved": True, "revision": revision(data)})
     except ValueError:
-        return jsonify({"error": "设置无效，请检查账号、时间或站点格式"}), 400
+        return jsonify({"error": "设置有误，请检查账号、时间和站点。"}), 400
     except Exception as exc:
         logger.warning("模块配置修改失败: {}", type(exc).__name__)
-        return jsonify({"error": "无法保存模块配置"}), 400
+        return jsonify({"error": "无法保存服务设置，请重试。"}), 400
 
 
 @bp.route("/modules/media", methods=["POST"])
@@ -530,7 +530,7 @@ def modules_media():
     local = app.config.get("local_config")
     body = request.get_json(silent=True) or {}
     if not local or not isinstance(body, dict):
-        return jsonify({"error": "当前部署方式不支持"}), 409
+        return jsonify({"error": "当前部署方式不支持此操作。"}), 409
     module, op = body.get("module"), body.get("operation")
     if module not in ("emby", "subsonic") or op not in ("add", "remove"):
         return jsonify({"error": "操作无效"}), 400
@@ -538,13 +538,13 @@ def modules_media():
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+                return jsonify({"error": "配置已更新，请刷新后重试。"}), 409
             data = apply_media_account_edit(raw.decode("utf-8"), body).encode("utf-8")
             atomic_write(local, data)
             return jsonify({"saved": True, "revision": revision(data)})
     except Exception as exc:
         logger.warning("媒体账号修改失败: {}", type(exc).__name__)
-        return jsonify({"error": "媒体账号设置无效，请检查地址、账号和执行时间"}), 400
+        return jsonify({"error": "无法保存账号，请检查服务器地址、用户名、密码和保活时间。"}), 400
 
 
 def scoped_response(payload, code=200):
@@ -559,9 +559,9 @@ def scoped_config_request():
     local = app.config.get("local_config")
     body = request.get_json(silent=True)
     if not local:
-        return None, None, scoped_response({"error": "当前部署方式不支持"}, 409)
+        return None, None, scoped_response({"error": "当前部署方式不支持此操作。"}, 409)
     if not isinstance(body, dict):
-        return None, None, scoped_response({"error": "请求格式无效"}, 400)
+        return None, None, scoped_response({"error": "请求格式有误，请刷新后重试。"}, 400)
     return local, body, None
 
 
@@ -574,7 +574,7 @@ def site_editor():
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return scoped_response({"error": "配置已变化，请刷新后重新编辑"}, 409)
+                return scoped_response({"error": "配置已更新，请重新打开编辑窗口。"}, 409)
             result = editor_view(raw.decode("utf-8"), body)
         if body.get("module") == "checkiner":
             # Resolve inherited adapter targets in the isolated asyncio process.
@@ -592,13 +592,13 @@ def site_editor():
             for field in result["fields"]:
                 if field["key"] == "bot_username":
                     names = " / ".join("@" + n.lstrip("@") if isinstance(n, str) else str(n) for n in defaults)
-                    field["hint"] = ("内置目标：" + names + "；留空恢复默认") if names else "留空使用原适配器目标；部分自定义签到器可能不支持覆盖"
+                    field["hint"] = ("原机器人：" + names + "，留空使用原机器人") if names else "留空使用原机器人。部分自定义站点不支持修改。"
                     field["default_display"] = names
                     break
         return scoped_response({**result, "revision": revision(raw)})
     except Exception as exc:
         logger.warning("站点配置读取失败: {}", type(exc).__name__)
-        return scoped_response({"error": "无法读取所选站点配置，请检查高级配置"}, 400)
+        return scoped_response({"error": "无法加载站点设置，请检查高级配置。"}, 400)
 
 
 @bp.route("/sites/save", methods=["POST"])
@@ -610,7 +610,7 @@ def site_save():
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return scoped_response({"error": "配置已变化，请刷新后重新编辑"}, 409)
+                return scoped_response({"error": "配置已更新，请重新打开编辑窗口。"}, 409)
             data = apply_editor(raw.decode("utf-8"), body).encode("utf-8")
             if data != raw:
                 atomic_write(local, data)
@@ -619,7 +619,7 @@ def site_save():
         # Validation exceptions can contain the actual password or other settings.
         # Never include arbitrary exceptions or submitted TOML in logs or responses.
         logger.warning("站点配置保存失败: {}", type(exc).__name__)
-        return scoped_response({"error": "参数无效，未写入配置。请检查字段类型、时间范围及 TOML 语法"}, 400)
+        return scoped_response({"error": "保存失败，请检查参数、时间范围和 TOML 格式。原配置未修改。"}, 400)
 
 
 @bp.route("/sites/catalog", methods=["POST"])
@@ -631,7 +631,7 @@ def site_catalog():
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return scoped_response({"error": "配置已变化，请刷新后重新打开"}, 409)
+                return scoped_response({"error": "配置已更新，请重新打开窗口。"}, 409)
             context = catalog_context(raw.decode("utf-8"), body)
         # No credentials or site configuration values are sent to the subprocess.
         result = run_subprocess(
@@ -640,7 +640,7 @@ def site_catalog():
             capture_output=True, text=True, timeout=25,
         )
         if result.returncode:
-            return scoped_response({"error": "站点目录暂不可用"}, 503)
+            return scoped_response({"error": "暂时无法加载站点，请稍后重试。"}, 503)
         resolved = json.loads(result.stdout)
         if "error" in resolved:
             # Keep explicit configured names editable even when adapter resolution fails.
@@ -655,10 +655,10 @@ def site_catalog():
         return scoped_response({"sites": list(sites.values()), "configured": context["configured"],
                                 "scope": context["scope"], "revision": revision(raw)})
     except TimeoutExpired:
-        return scoped_response({"error": "站点目录解析超时"}, 503)
+        return scoped_response({"error": "加载站点超时，请重试。"}, 503)
     except Exception as exc:
         logger.warning("站点目录读取失败: {}", type(exc).__name__)
-        return scoped_response({"error": "无法读取站点目录，请检查配置"}, 400)
+        return scoped_response({"error": "无法加载站点，请检查配置。"}, 400)
 
 
 @bp.route("/config/restore", methods=["POST"])
@@ -667,17 +667,17 @@ def config_restore():
     local = app.config.get("local_config")
     body = request.get_json(silent=True) or {}
     if not local or not isinstance(body, dict):
-        return jsonify({"error": "当前部署方式不支持"}), 409
+        return jsonify({"error": "当前部署方式不支持此操作。"}), 409
     try:
         with app.config["lock"]:
             if revision(local.read_bytes()) != body.get("revision"):
-                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+                return jsonify({"error": "配置已更新，请刷新后重试。"}), 409
             previous = (app.config["runtime_dir"] / "last-good.toml").read_bytes()
             Config.model_validate(tomllib.loads(previous.decode("utf-8")))
             atomic_write(local, previous)
             return jsonify({"saved": True, "revision": revision(previous)})
     except (OSError, ValueError):
-        return jsonify({"error": "没有可用的上次有效配置"}), 409
+        return jsonify({"error": "没有可恢复的配置。"}), 409
 
 
 @bp.route("/modules/restart", methods=["POST"])
@@ -686,16 +686,16 @@ def modules_restart():
     local = app.config.get("local_config")
     body = request.get_json(silent=True) or {}
     if not local or not isinstance(body, dict) or body.get("confirmed") is not True:
-        return jsonify({"error": "请确认重启运行进程"}), 400
+        return jsonify({"error": "请确认是否重启服务。"}), 400
     with app.config["lock"]:
         try:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
-                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+                return jsonify({"error": "配置已更新，请刷新后重试。"}), 409
             Config.model_validate(tomllib.loads(raw.decode("utf-8")))
             status = worker_status()
             if status.get("online") and status.get("error") and not status.get("restart_required"):
-                return jsonify({"error": "当前配置存在错误，请先修复或恢复有效配置"}), 409
+                return jsonify({"error": "配置有误，请先修复或恢复上次生效的配置。"}), 409
             proc = app.config["proc"]
             old_fd = app.config["fd"]
             app.config["fd"] = None
@@ -705,7 +705,7 @@ def modules_restart():
                 if proc.poll() is None:
                     app.config["proc"] = proc
                     app.config["fd"] = old_fd
-                    return jsonify({"error": "旧进程尚未停止"}), 503
+                    return jsonify({"error": "服务尚未停止，请稍后重试。"}), 503
             if old_fd is not None:
                 try:
                     os.close(old_fd)
@@ -716,7 +716,7 @@ def modules_restart():
             return jsonify({"started": True, "instance": app.config["runtime_instance"]}), 202
         except Exception as exc:
             logger.warning("运行进程重启失败: {}", type(exc).__name__)
-            return jsonify({"error": "启动失败，请查看控制台"}), 500
+            return jsonify({"error": "启动失败，请查看运行日志。"}), 500
 
 
 @bp.route("/healthz")
@@ -807,7 +807,7 @@ def disconnect_on_proc_exit(proc: Popen):
     returncode = proc.wait()
     if proc == app.config["proc"]:
         logger.debug(f"Command exited with return code {returncode}.")
-        output = f"\r\n\n程序已退出, 返回值 {returncode}. " "\r\n请您刷新页面以重新启动程序."
+        output = f"\r\n\n服务已退出，退出码 {returncode}. " "\r\n请刷新页面以重新启动服务。"
         app.config["hist"] += output
         socketio.emit("pty-output", {"output": output}, namespace="/pty")
 
