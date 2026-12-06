@@ -11,18 +11,18 @@ from urllib.parse import urlsplit
 
 from .runtime import account_id, atomic_write, read_json, revision, write_json
 
-RESTART_REQUIRED = "非签到配置已保存，需重启运行进程后应用"
+RESTART_REQUIRED = "部分配置需要重启运行进程后应用"
 MODULES = ("checkiner", "emby", "subsonic", "monitor", "messager", "registrar", "notifier")
 
 
 def non_checkin_signature(cfg):
-    """Only allow checkin-specific changes to the running Web worker.
+    """Exclude only fields owned by the three managed hot-reload services.
 
-    Other managers have different task lifecycles. Do not trigger their legacy
-    callbacks while a configuration is being edited.
+    Other modules and shared connection settings still require a restart.
     """
     data = cfg.model_dump()
-    for field in ("checkiner", "time", "timeout", "retries", "concurrent", "random"):
+    for field in ("checkiner", "time", "timeout", "retries", "concurrent", "random",
+                  "emby", "watchtime", "watch_concurrent", "interval", "notifier"):
         data.pop(field, None)
 
     def strip_site(container, key):
@@ -127,7 +127,7 @@ def task_state(task):
     return "error" if task.exception() else "idle"
 
 
-async def publish_worker_status(cfg, tasks, notifier, root):
+async def publish_worker_status(cfg, tasks, notifier, root, emby_manager=None):
     """Publish process/module state separately from the checkin worker's ack."""
     root = Path(root)
     instance = os.environ.get("EK_RUNTIME_INSTANCE")
@@ -135,7 +135,16 @@ async def publish_worker_status(cfg, tasks, notifier, root):
     while True:
         checkin = read_json(root / "status.json", {}) or {}
         states = {module: task_state(tasks.get(module)) for module in MODULES if module != "notifier"}
-        states["notifier"] = notifier
+        managed = {}
+        if emby_manager is not None:
+            managed["emby"] = emby_manager.runtime_status()
+        if hasattr(notifier, "runtime_status"):
+            managed["notifier"] = notifier.runtime_status()
+        else:
+            states["notifier"] = notifier
+        for module, status in managed.items():
+            task = tasks.get(module)
+            states[module] = status["state"] if task and not task.done() else task_state(task)
         checkin_loaded = "checkiner" in tasks
         ack = not checkin_loaded or (
             states["checkiner"] == "active"
@@ -144,7 +153,16 @@ async def publish_worker_status(cfg, tasks, notifier, root):
             and not checkin.get("error")
         )
         checkin_error = checkin.get("error") if checkin_loaded and checkin.get("instance") == instance else None
-        error = cfg.file_error or checkin_error
+        module_revisions = {"checkiner": checkin.get("revision")} if checkin_loaded else {}
+        module_errors = {}
+        for module, status in managed.items():
+            module_revisions[module] = status["revision"]
+            if status.get("error") and status.get("attempted") == cfg.file_revision:
+                module_errors[module] = status["error"]
+            elif states[module] in ("error", "stopped", "not_loaded"):
+                module_errors[module] = f"{module} 运行任务已停止"
+            ack = ack and status["revision"] == cfg.file_revision and not status.get("error") and states[module] in ("active", "idle", "disabled")
+        error = cfg.file_error or checkin_error or next(iter(module_errors.values()), None)
         try:
             path = cfg._conf_file
             if ack and not cfg.file_error and cfg.file_revision and cfg.file_revision != last_good_revision and path:
@@ -157,7 +175,8 @@ async def publish_worker_status(cfg, tasks, notifier, root):
                 "at": datetime.now().isoformat(), "revision": cfg.file_revision,
                 "requested": cfg.file_requested_revision, "error": error,
                 "restart_required": cfg.file_error == RESTART_REQUIRED,
-                "modules": states, "ack": ack and not cfg.file_error,
+                "modules": states, "module_revisions": module_revisions,
+                "module_errors": module_errors, "ack": ack and not error,
             })
         except OSError:
             # An unavailable runtime directory must not terminate actual modules.
