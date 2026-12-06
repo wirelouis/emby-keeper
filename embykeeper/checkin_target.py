@@ -9,7 +9,8 @@ def normalize_bot_username(value):
         value = value.strip()
         if value.startswith("https://t.me/"):
             value = value[len("https://t.me/"):]
-        value = value.removeprefix("@")
+        if value.startswith("@"):
+            value = value[1:]
         if re.fullmatch(r"-?[0-9]+", value) and int(value) != 0:
             return int(value)
         if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", value):
