@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="{{ prefix }}/assets/css/workspace.css">
 </head>
 <body class="{% if page == 'login' or (page == 'not_found' and not current_user.is_authenticated) %}auth-page{% else %}app-page{% endif %}{% if page == 'not_found' %} error-page{% endif %}">
-<a class="skip-link" href="#main-content">跳转到主要内容</a>
+<a class="skip-link" href="#main-content">跳至正文</a>
 <header class="topbar">
   <div class="nav-inner">
     <a class="brand" href="{{ prefix }}/" aria-label="Embykeeper 首页"><img src="{{ prefix }}/assets/img/brand.svg" width="34" height="34" alt=""><span class="brand-wordmark"><span>Embykeeper</span><span class="brand-version">{{ version }}</span></span></a>
