@@ -208,38 +208,26 @@ docker-compose up -d
 
 欢迎您在实现签到器后, 通过 [Pull requests](https://github.com/emby-keeper/emby-keeper/pulls) 向 Embykeeper 分享你的成果.
 
-## 部署在线控制台
+## 部署在线控制台（Wirelouis 增强版）
 
-当 `EK_WEBPASS` 环境变量被设定时, 将启动在线控制台, 默认的命令行将不会启动.
-
-::: warning 注意
-自部署不推荐使用在线控制台, 目前的在线控制台实际上是控制台的在线版, 并不提供高级美观直观的界面.
-之后, 我们会考虑在线界面的开发.
-:::
-
-::: warning 注意
-在自部署模式下, 配置文件不生效, 需要通过环境变量输入配置.
-:::
-
-请使用 `docker-compose.yml`:
+使用独立的 GHCR 镜像、持久化目录及强密码：
 
 ```yaml
-version: '3'
 services:
   embykeeper:
     container_name: embykeeper
-    image: embykeeper/embykeeper
+    image: ghcr.io/wirelouis/emby-keeper:latest
     restart: unless-stopped
     environment:
-      - EK_WEBPASS=123456
+      EK_WEBPASS: "请设置强密码"
+      TZ: Asia/Shanghai
+    volumes:
+      - ./app:/app
     ports:
-      - 80:1818
+      - "127.0.0.1:1818:1818"
 ```
 
-并运行:
-
-```bash
-docker-compose up -d
-```
-
-将在 80 端口启动在线控制台 HTTP 服务.
+通过 SSH 隧道或 HTTPS 反向代理访问 Web 控制台。已有挂载目录请勿更换，先备份。
+Web 签到管理支持独立增减、单站签到、任务状态及最近 30 次结果；保存后等待运行进程确认配置版本。
+本地模式使用 /app/config.toml，已有非空文件优先于 EK_CONFIG。云部署及 MongoDB 模式仍使用原有配置流程。
+新增站点通常无需重启；修改登录凭据、代理或缓存连接后需重启。使用独立站点调度，首次升级会重新建立签到计划。

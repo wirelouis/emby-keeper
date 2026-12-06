@@ -1,4 +1,4 @@
-[![build status](https://img.shields.io/github/actions/workflow/status/emby-keeper/emby-keeper/ci.yml?branch=main)](https://github.com/emby-keeper/emby-keeper/commits/main) [![pypi badge](https://img.shields.io/pypi/v/embykeeper)](https://pypi.org/project/embykeeper/) [![docker](https://img.shields.io/docker/v/embykeeper/embykeeper?label=docker)](https://hub.docker.com/r/embykeeper/embykeeper) [![docker pulls](https://img.shields.io/docker/pulls/embykeeper/embykeeper?label=pulls)](https://hub.docker.com/r/embykeeper/embykeeper) [![license badge](https://img.shields.io/github/license/emby-keeper/emby-keeper)](https://github.com/emby-keeper/emby-keeper/blob/main/LICENSE) [![telegram badge](https://img.shields.io/badge/telegram-bot-blue)](https://t.me/embykeeper_bot) [![telegram badge](https://img.shields.io/badge/telegram-channel-green)](https://t.me/embykeeper) [![telegram badge](https://img.shields.io/badge/telegram-group-violet)](https://t.me/embykeeperchat)
+[![build status](https://img.shields.io/github/actions/workflow/status/wirelouis/emby-keeper/ci.yml?branch=main)](https://github.com/wirelouis/emby-keeper/commits/main) [![pypi badge](https://img.shields.io/pypi/v/embykeeper)](https://pypi.org/project/embykeeper/) [![docker](https://img.shields.io/docker/v/embykeeper/embykeeper?label=docker)](https://hub.docker.com/r/embykeeper/embykeeper) [![docker pulls](https://img.shields.io/docker/pulls/embykeeper/embykeeper?label=pulls)](https://hub.docker.com/r/embykeeper/embykeeper) [![license badge](https://img.shields.io/github/license/emby-keeper/emby-keeper)](https://github.com/emby-keeper/emby-keeper/blob/main/LICENSE) [![telegram badge](https://img.shields.io/badge/telegram-bot-blue)](https://t.me/embykeeper_bot) [![telegram badge](https://img.shields.io/badge/telegram-channel-green)](https://t.me/embykeeper) [![telegram badge](https://img.shields.io/badge/telegram-group-violet)](https://t.me/embykeeperchat)
 
 <p align="center">
   <a href='https://github.com/emby-keeper/emby-keeper'>
@@ -35,7 +35,7 @@ services:
 
 Web 控制台点击「签到管理」：选择账号、搜索并启用站点、移除站点、单独签到、查看计划和最近 30 次结果。站点增减仅修改该账号的签到列表，首次修改会将继承的默认站点解析为显式列表。高级 TOML 配置仍可编辑。保存不等于生效，只有运行进程确认同一配置版本后才显示已生效。修改账号登录凭据或非签到模块配置时仍建议重启并检查控制台。不要将配置、会话或 .ek-runtime 提交到 Git。
 
-镜像更新：`docker compose pull && docker compose up -d`。开发分支镜像不作为稳定版本发布。
+镜像更新：`docker compose pull && docker compose up -d`。主分支仅在 CI 与 Docker 冒烟测试通过后发布 AMD64/ARM64 镜像至 GHCR。首次发布后如包为私有，请在 GitHub Packages 中设置可见性或登录 GHCR。开发分支不发布 `latest`。
 
 ## 功能
 
