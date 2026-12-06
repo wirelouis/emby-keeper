@@ -103,6 +103,10 @@ class BaseBotCheckin(ABC):
         self._timeout = timeout
 
         self.config = config
+        if "bot_username" in config:
+            from embykeeper.checkin_target import normalize_bot_username
+
+            self.bot_username = normalize_bot_username(config["bot_username"])
         self.finished = asyncio.Event()  # 签到完成事件
         self.log = self.ctx.bind_logger(logger.bind(name=self.name, username=client.me.full_name))  # 日志组件
 
@@ -110,7 +114,7 @@ class BaseBotCheckin(ABC):
 
     @property
     def retries(self):
-        return self._retries or config.checkiner.retries
+        return config.checkiner.retries if self._retries is None else self._retries
 
     @property
     def timeout(self):
