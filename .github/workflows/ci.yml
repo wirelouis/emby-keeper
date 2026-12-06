@@ -2,21 +2,29 @@ name: CI and Docker
 
 on:
   push:
-    branches: ["**"]
+    branches: ["main"]
+    paths-ignore:
+      - "docs/**"
+      - ".github/workflows/docs.yml"
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Development updates cancel stale lightweight checks. Never cancel a
+# running release just because a newer change arrives.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,91 +40,133 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
       - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config,console,login}.js; do node --check "$f"; done
+      - name: Validate release scripts
+        run: bash -n scripts/ci-docker-smoke.sh scripts/publish-docker-manifest.sh && sh -n scripts/build-web-assets.sh
 
-  docker-smoke:
+  # Only a main release does expensive work. PRs (including external forks)
+  # run tests without writing packages, creating candidates or exporting caches.
+  build-and-test:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: test
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
+      - name: Verify native architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          case "$ARCH:$(uname -m)" in
+            amd64:x86_64|arm64:aarch64) ;;
+            *) echo "Runner architecture mismatch" >&2; exit 1 ;;
+          esac
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
+      - name: Build once and push candidate by digest
+        id: build
+        uses: docker/build-push-action@v6
         with:
           context: .
-          load: true
-          platforms: linux/amd64
-          tags: embykeeper:smoke
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.title=embykeeper
+          cache-from: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }}
+          cache-to: type=registry,ref=${{ env.IMAGE }}:buildcache-${{ matrix.arch }},mode=max,oci-mediatypes=true,image-manifest=true,ignore-error=true
+      - name: Pull the exact candidate that will be published
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          docker pull --platform "linux/$ARCH" "$IMAGE@$DIGEST"
+          docker tag "$IMAGE@$DIGEST" embykeeper:smoke
+          test "$(docker image inspect --format '{{.Architecture}}' embykeeper:smoke)" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' embykeeper:smoke)" = "$GITHUB_SHA"
+          size="$(docker image inspect --format '{{.Size}}' embykeeper:smoke)"
+          printf '### %s candidate\n\n- Digest: `%s`\n- Local image size: %s bytes\n' "$ARCH" "$DIGEST" "$size" >> "$GITHUB_STEP_SUMMARY"
+          docker history --format '{{.Size}}  {{.CreatedBy}}' embykeeper:smoke
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
       - name: Install browser for interaction tests
+        if: matrix.arch == 'amd64'
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Test local Docker console
+      - name: Test actual candidate
         env:
           SMOKE_WEBPASS: test-only-ci-password
           UI_ARTIFACT_DIR: ui-test-artifacts
-        run: |
-          set -eu
-          data="$(mktemp -d)"
-          trap 'docker logs ek-smoke || true; docker rm -f ek-smoke || true; sudo rm -rf -- "$data"' EXIT
-          cat > "$data/config.toml" <<'EOF'
-          [checkiner]
-          interval_days = "1"
-          random_start = 0
-          [[telegram.account]]
-          phone = "+10000000000"
-          [telegram.account.site]
-          checkiner = []
-          EOF
-          docker run --rm embykeeper:smoke --version
-          docker run -d --name ek-smoke -p 127.0.0.1:18180:1818 -e EK_WEBPASS="$SMOKE_WEBPASS" -v "$data:/app" embykeeper:smoke -c
-          python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json"
-          docker restart ek-smoke
-          python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json" --after-restart
-          python tests/browser_smoke.py http://127.0.0.1:18180
+          RUN_BROWSER: ${{ matrix.arch == 'amd64' && '1' || '0' }}
+        run: bash scripts/ci-docker-smoke.sh embykeeper:smoke
       - name: Upload UI screenshots
-        if: always()
+        if: always() && matrix.arch == 'amd64'
         uses: actions/upload-artifact@v4
         with:
           name: web-ui-previews
           path: ui-test-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+          overwrite: true
+      # A digest is eligible for release only after this architecture passes.
+      - name: Record tested digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          mkdir -p tested-digests
+          printf '%s\n' "$DIGEST" > "tested-digests/$ARCH"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-digest-${{ matrix.arch }}
+          path: tested-digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: [test, docker-smoke]
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    needs: [test, build-and-test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: tested-digest-*
+          path: tested-digests
+          merge-multiple: true
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository }}
-          tags: |
-            type=raw,value=latest
-            type=sha,format=long
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - uses: docker/setup-buildx-action@v3
+      - name: Publish verified AMD64 and ARM64 manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/publish-docker-manifest.sh "$IMAGE" "$GITHUB_SHA" tested-digests
