@@ -41,7 +41,7 @@ from embykeeper.cache import cache as ek_cache
 from embykeeper.schema import Config
 from embykeeper.runtime import atomic_write, read_json, write_json, revision, account_id
 from embykeeper.web_runtime import MODULES, module_summary, validate_interval, validate_time_range
-from embykeeper.site_config import editor_view, apply_editor, catalog_context
+from embykeeper.site_config import editor_view, apply_editor, catalog_context, apply_media_account_edit
 
 from . import __version__
 
@@ -539,47 +539,7 @@ def modules_media():
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
                 return jsonify({"error": "配置已变化，请刷新后重试"}), 409
-            doc = tomlkit.parse(raw.decode("utf-8"))
-            if module not in doc:
-                doc[module] = tomlkit.table()
-            section = doc[module]
-            if isinstance(section, list):
-                accounts = section
-            else:
-                if "account" not in section:
-                    section["account"] = tomlkit.aot()
-                accounts = section["account"]
-            if op == "remove":
-                index = body.get("index")
-                if type(index) is not int or not 0 <= index < len(accounts):
-                    raise ValueError("账号不存在")
-                del accounts[index]
-                if not accounts:
-                    if isinstance(section, list):
-                        doc[module] = tomlkit.table()
-                        doc[module]["account"] = []
-                    else:
-                        section["account"] = []
-            else:
-                row = tomlkit.table()
-                for key in ("url", "username", "password"):
-                    value = body.get(key)
-                    if not isinstance(value, str) or not value.strip() or len(value) > 4096:
-                        raise ValueError("请填写服务器、账号和密码")
-                    row[key] = value
-                if body.get("name"):
-                    if not isinstance(body["name"], str) or len(body["name"]) > 120:
-                        raise ValueError("名称无效")
-                    row["name"] = body["name"]
-                row["enabled"] = True
-                for key, validator in (("time_range", validate_time_range), ("interval_days", validate_interval)):
-                    value = body.get(key, "")
-                    validator(value)
-                    if value:
-                        row[key] = value
-                accounts.append(row)
-            data = tomlkit.dumps(doc).encode("utf-8")
-            Config.model_validate(tomllib.loads(data.decode("utf-8")))
+            data = apply_media_account_edit(raw.decode("utf-8"), body).encode("utf-8")
             atomic_write(local, data)
             return jsonify({"saved": True, "revision": revision(data)})
     except Exception as exc:

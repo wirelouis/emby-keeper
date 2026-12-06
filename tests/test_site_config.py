@@ -8,7 +8,7 @@ import pytest
 
 from embykeeper.runtime import account_id
 from embykeeper.schema import Config
-from embykeeper.site_config import apply_editor, editor_view, catalog_context
+from embykeeper.site_config import apply_editor, editor_view, catalog_context, apply_media_account_edit
 from embykeeper.web_runtime import validate_hot_change, RESTART_REQUIRED
 
 ACCOUNT = account_id("+10000000000")
@@ -252,3 +252,54 @@ def test_bot_username_roundtrip(site):
     assert "bot_username" not in parse(cleared)["checkiner"][site]
     with pytest.raises(ValueError):
         apply_editor(BASE, {**request, "updates": {"bot_username": "bad bot name"}})
+
+
+@pytest.mark.parametrize("module", ["emby", "subsonic"])
+@pytest.mark.parametrize("representation", ["missing", "empty", "inline", "aot", "legacy"])
+def test_media_add_remove_readd_roundtrip(module, representation):
+    # This is the exact sequence which failed after the Docker worker restart.
+    account = 'url = "https://example.org", username = "old", password = "old-secret"'
+    sections = {
+        "missing": "",
+        "empty": f"[{module}]\naccount = [] # keep array comment\n",
+        "inline": f"[{module}]\naccount = [{{{account}}}] # keep array comment\n",
+        "aot": f"[[{module}.account]]\n" + account.replace(", ", "\n") + "\n",
+        "legacy": f"[[{module}]]\n" + account.replace(", ", "\n") + "\n",
+    }
+    raw = "# keep root comment\n[checkiner]\nretries = 2\n\n" + sections[representation]
+    existing = 1 if representation in ("inline", "aot", "legacy") else 0
+    add = {"module": module, "operation": "add", "name": "new",
+           "url": "https://example.net", "username": "new", "password": "secret",
+           "interval_days": "10", "time_range": "23:59"}
+    def rows(text):
+        cfg = Config.model_validate(tomllib.loads(text))
+        return getattr(cfg, module).account or []
+
+    added = apply_media_account_edit(raw, add)
+    assert len(rows(added)) == existing + 1
+    assert rows(added)[-1].username == "new"
+    assert "# keep root comment" in added
+    if representation in ("empty", "inline"):
+        assert "# keep array comment" in added
+    if existing:
+        assert rows(added)[0].username == "old"
+    # The scoped editor also needs to work on an inline-table account.
+    edited = apply_editor(added, {"module": module, "index": existing,
+                                 "updates": {"username": "updated"}})
+    assert rows(edited)[-1].username == "updated"
+    assert rows(edited)[-1].password == "secret"
+    for _ in range(existing + 1):
+        edited = apply_media_account_edit(edited, {"module": module, "operation": "remove", "index": 0})
+    assert not rows(edited)
+    readded = apply_media_account_edit(edited, add)
+    assert len(rows(readded)) == 1
+    assert rows(readded)[0].username == "new"
+    assert tomllib.loads(readded)["checkiner"] == {"retries": 2}
+
+
+def test_media_invalid_add_does_not_produce_config():
+    with pytest.raises(ValueError):
+        apply_media_account_edit("[emby]\naccount=[]\n", {
+            "module": "emby", "operation": "add", "url": "https://example.org",
+            "username": "test", "password": "test", "interval_days": "0",
+        })

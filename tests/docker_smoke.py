@@ -147,6 +147,18 @@ removed = req("/modules/media", {"module": "emby", "operation": "remove",
     "index": 0, "revision": worker["desired"]})
 worker = until(lambda: module_ready(removed["revision"], "emby", "idle"))
 assert worker["pid"] == pid
+# Adding a second time after removing the last account exercises account=[].
+media = req("/modules/media", {"module": "emby", "operation": "add",
+    "name": "CI re-added", "url": "https://example.net", "username": "ci-only",
+    "password": "ci-only", "interval_days": "10", "time_range": "23:59",
+    "revision": worker["desired"]})
+worker = until(lambda: module_ready(media["revision"], "emby", "active"))
+assert worker["pid"] == pid
+assert tomllib.loads(req("/config/current"))["emby"]["account"][0]["name"] == "CI re-added"
+removed = req("/modules/media", {"module": "emby", "operation": "remove",
+    "index": 0, "revision": worker["desired"]})
+worker = until(lambda: module_ready(removed["revision"], "emby", "idle"))
+assert worker["pid"] == pid
 # A loopback-only target is never a real external notification destination.
 notice = req("/modules/change", {"module": "notifier", "enabled": True,
     "method": "apprise", "apprise_uri": "json://127.0.0.1:9", "revision": worker["desired"]})

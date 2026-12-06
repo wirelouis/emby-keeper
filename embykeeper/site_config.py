@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import tomlkit
+from tomlkit.items import Array
 try:
     import tomllib
 except ImportError:
@@ -99,6 +100,57 @@ def parse_literal(text):
 def account_table(doc, kind, index):
     section = doc[kind]
     return section[index] if isinstance(section, list) else section["account"][index]
+
+
+def apply_media_account_edit(raw, body):
+    """Add/remove media accounts without corrupting either TOML array format."""
+    module, op = body.get("module"), body.get("operation")
+    if module not in MEDIA_MODULES or op not in ("add", "remove"):
+        raise ValueError("操作无效")
+    doc = tomlkit.parse(raw)
+    if module not in doc:
+        doc[module] = tomlkit.table()
+    section = doc[module]
+    if isinstance(section, list):
+        accounts = section
+    else:
+        if "account" not in section:
+            section["account"] = tomlkit.aot()
+        accounts = section["account"]
+    if op == "remove":
+        index = body.get("index")
+        if type(index) is not int or not 0 <= index < len(accounts):
+            raise ValueError("账号不存在")
+        del accounts[index]
+        if not accounts:
+            if isinstance(section, list):
+                doc[module] = tomlkit.table()
+                doc[module]["account"] = []
+            elif not isinstance(accounts, Array):
+                section["account"] = []
+    else:
+        # account=[] and account=[{...}] are TOML value arrays, not arrays
+        # of tables. Appending a regular Table emits invalid TOML.
+        row = tomlkit.inline_table() if isinstance(accounts, Array) else tomlkit.table()
+        for key in ("url", "username", "password"):
+            value = body.get(key)
+            if not isinstance(value, str) or not value.strip() or len(value) > 4096:
+                raise ValueError("请填写服务器、账号和密码")
+            row[key] = value
+        if body.get("name"):
+            if not isinstance(body["name"], str) or len(body["name"]) > 120:
+                raise ValueError("名称无效")
+            row["name"] = body["name"]
+        row["enabled"] = True
+        for key, validator in (("time_range", validate_time_range), ("interval_days", validate_interval)):
+            value = body.get(key, "")
+            validator(value)
+            if value:
+                row[key] = value
+        accounts.append(row)
+    result = tomlkit.dumps(doc)
+    Config.model_validate(tomllib.loads(result))
+    return result
 
 
 def telegram_index(cfg, account):
