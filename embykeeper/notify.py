@@ -233,7 +233,8 @@ class HotNotifierManager:
                 "attempted": self.attempted_revision, "error": self.error}
 
     async def reconcile(self):
-        snapshot = config.__subject__
+        from types import SimpleNamespace
+        snapshot = SimpleNamespace(notifier=config.notifier, telegram=config.telegram)
         target = config.file_revision
         settings = snapshot.notifier
         signature = settings.model_dump() if settings else None
