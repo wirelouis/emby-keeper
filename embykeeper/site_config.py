@@ -31,39 +31,39 @@ MEDIA_FIELDS = [
     ("password", "密码", "secret", "留空保留原密码"),
     ("enabled", "启用账号", "bool", "默认启用"),
     ("time", "播放时长（秒）", "toml", "300、[300, 600] 或 -1（仅登录）"),
-    ("interval_days", "保活间隔（天）", "schedule", "留空继承全局设置"),
-    ("time_range", "执行时间", "text", "留空继承全局设置"),
-    ("use_proxy", "使用全局代理", "bool", "默认使用"),
+    ("interval_days", "保活间隔（天）", "schedule", "留空使用全局设置"),
+    ("time_range", "保活时间", "text", "留空使用全局设置"),
+    ("use_proxy", "使用全局代理", "bool", "默认开启"),
     ("client", "客户端名称", "text", ""),
     ("client_version", "客户端版本", "text", ""),
     ("useragent", "User-Agent", "text", ""),
 ]
 FIELDS = {
     "checkiner": [
-        ("bot_username", "Bot 用户名 / ID", "bot", "例如 @ExampleBot；留空恢复内置目标"),
+        ("bot_username", "机器人用户名 / ID", "bot", "例如 @ExampleBot，留空使用原机器人"),
         ("time_range", "签到时间", "text", "例如 12:00 或 <11:00,23:00>"),
         ("interval_days", "签到间隔（天）", "schedule", "例如 1 或 <1,3>"),
     ],
     "checkiner_global": [
-        ("time_range", "默认签到时间", "text", "例如 12:00 或 <11:00,23:00>"),
-        ("interval_days", "默认签到间隔（天）", "schedule", "例如 1 或 <1,3>"),
+        ("time_range", "签到时间", "text", "例如 12:00 或 <11:00,23:00>"),
+        ("interval_days", "签到间隔（天）", "schedule", "例如 1 或 <1,3>"),
         ("retries", "重试次数", "int", "0 表示不重试"),
-        ("timeout", "签到超时（秒）", "int", "必须大于 0"),
-        ("concurrency", "每账号并发数", "int", "必须大于 0"),
-        ("random_start", "随机启动延迟（分钟）", "int", "0 表示不延迟"),
+        ("timeout", "超时时间（秒）", "int", "填写大于 0 的整数"),
+        ("concurrency", "同时签到数（每账号）", "int", "填写大于 0 的整数"),
+        ("random_start", "随机启动延迟（分钟）", "int", "最长延迟时间，0 表示不延迟"),
     ],
     "monitor": [],
     "messager": [],
     "registrar": [
         ("times", "每日执行时间", "toml", '例如 ["09:00", "21:00"]'),
-        ("interval_minutes", "执行间隔（分钟）", "int", "与每日执行时间二选一"),
+        ("interval_minutes", "执行间隔（分钟）", "int", "与每日执行时间任选一种"),
         ("timeout", "超时（秒）", "int", "默认 120"),
         ("retries", "重试次数", "int", "默认 1"),
     ],
     "emby": MEDIA_FIELDS + [
-        ("allow_stream", "允许无时长视频", "bool", "默认不允许"),
-        ("allow_multiple", "允许播放多个视频", "bool", "默认允许"),
-        ("cf_challenge", "处理 Cloudflare 验证", "bool", "默认允许"),
+        ("allow_stream", "允许无时长视频", "bool", "默认关闭"),
+        ("allow_multiple", "允许播放多个视频", "bool", "默认开启"),
+        ("cf_challenge", "处理 Cloudflare 验证", "bool", "默认开启"),
         ("device", "设备名称", "text", ""),
         ("device_id", "设备 ID", "text", ""),
         ("play_id", "指定视频 ID", "text", ""),
@@ -72,10 +72,10 @@ FIELDS = {
     "notifier": [
         ("enabled", "启用通知", "bool", "默认停用"),
         ("method", "通知方式", "text", "telegram 或 apprise"),
-        ("account", "Telegram 通知账号", "toml", "账号序号（从 1 开始）或手机号字符串"),
+        ("account", "Telegram 通知账号", "toml", "填账号序号（从 1 开始），或带引号的手机号"),
         ("immediately", "即时通知", "bool", "默认汇总"),
-        ("once", "启动时执行的任务也通知", "bool", "默认不通知"),
-        ("apprise_uri", "Apprise URI", "secret", "留空保留原地址"),
+        ("once", "启动时执行的任务也发送通知", "bool", "默认不通知"),
+        ("apprise_uri", "Apprise 通知地址", "secret", "留空保留原地址"),
     ],
 }
 
@@ -195,7 +195,7 @@ def site_specs(module, site):
         if site in {"bgk", "embyhub", "future", "infinity_fly", "judog", "misty", "polo", "viper"}:
             specs.append(("unique_name", "注册用户名", "text", ""))
         if site == "pornfans_answer":
-            specs.append(("only_history", "仅使用历史答案", "bool", "使用原有默认设置"))
+            specs.append(("only_history", "仅使用历史答案", "bool", "使用默认值"))
         if site in {"pornfans_answer", "pornfans_dragon_rain"}:
             specs.append(("possibility", "执行概率（0～1）", "toml", "例如 0.7"))
     if module in ("monitor", "messager") and site.startswith("templ_"):
@@ -343,7 +343,7 @@ def editor_view(raw, body):
     for key, label, kind, hint in specs:
         value = values.get(key)
         if key in defaults and defaults[key] is not None:
-            hint = "继承：" + str(defaults[key])
+            hint = "默认值：" + str(defaults[key])
         if kind == "secret":
             displayed = ""
         elif value is None:

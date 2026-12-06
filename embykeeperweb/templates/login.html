@@ -1,8 +1,8 @@
 {% extends "_workspace.html" %}{% set page = "login" %}
 {% block title %}登录 · Embykeeper{% endblock %}
 {% block content %}
-<div class="auth-wrap"><section class="panel auth-card"><div class="auth-mark"><img src="{{ prefix }}/assets/img/brand.svg" width="48" height="48" alt=""></div><h1>登录 Embykeeper</h1><p class="muted">输入管理密码，访问你的服务控制台。</p>
+<div class="auth-wrap"><section class="panel auth-card"><div class="auth-mark"><img src="{{ prefix }}/assets/img/brand.svg" width="48" height="48" alt=""></div><h1>登录 Embykeeper</h1><p class="muted">请输入密码以登录管理后台。</p>
 {% if emsg %}<div class="auth-error" role="alert">{{ emsg }}</div>{% endif %}
-<form method="post" class="form-stack"><div class="field"><label for="password">管理密码</label><div class="password-wrap"><input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required autofocus><button type="button" class="btn small ghost" id="password-toggle" aria-pressed="false">显示</button></div></div><button class="btn primary auth-submit" type="submit">登录</button></form><p class="hint auth-help">密码由部署时的 <code>EK_WEBPASS</code> 环境变量设置。</p></section></div>
+<form method="post" class="form-stack"><div class="field"><label for="password">管理密码</label><div class="password-wrap"><input class="input" id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required autofocus><button type="button" class="btn small ghost" id="password-toggle" aria-pressed="false">显示</button></div></div><button class="btn primary auth-submit" type="submit">登录</button></form><p class="hint auth-help">管理密码在部署时通过 <code>EK_WEBPASS</code> 设置。</p></section></div>
 {% endblock %}
 {% block scripts %}<script src="{{ prefix }}/assets/js/login.js"></script><script src="{{ prefix }}/assets/js/script.js"></script>{% endblock %}

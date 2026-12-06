@@ -11,19 +11,19 @@
     const wrap=el("label","field"),label=el("span","",f.label),control=f.kind==="bool"?el("select"):el("input","input");
     control.id="site-field-"+f.key;control.dataset.key=f.key;
     if(f.kind==="bool"){
-      for(const [value,name] of [["","使用默认设置"],["true","启用 / 是"],["false","停用 / 否"]]){
+      for(const [value,name] of [["","使用默认值"],["true",f.key==="enabled"?"启用":"是"],["false",f.key==="enabled"?"停用":"否"]]){
         const o=el("option","",name);o.value=value;control.append(o);
       }
     }else{
       control.type=f.kind==="secret"?"password":f.kind==="int"?"number":"text";
       control.autocomplete=f.kind==="secret"?"new-password":"off";
-      control.spellcheck=false;control.placeholder=f.hint||"";
+      control.spellcheck=false;control.placeholder=active?.target.module==="checkiner_global"||f.kind==="bot"?"":(f.hint||"");
       if(f.kind==="int")control.step="1";
     }
     control.value=f.value;
     wrap.append(label,control);
-    if(f.kind==="secret"&&f.present)wrap.append(el("span","hint","已设置，留空不修改"));
-    else if(f.hint&&["bool","bot"].includes(f.kind))wrap.append(el("span","hint",f.hint));
+    if(f.kind==="secret"&&f.present)wrap.append(el("span","hint","已设置，留空保留"));
+    else if(f.hint&&(["bool","bot"].includes(f.kind)||active?.target.module==="checkiner_global"))wrap.append(el("span","hint",f.hint));
     return wrap;
   }
   function dirty(){
@@ -32,7 +32,7 @@
   }
   function requestClose(){
     if(active?.saving)return;
-    if(dirty()&&!confirm("放弃尚未保存的修改？"))return;
+    if(dirty()&&!confirm("放弃未保存的修改？"))return;
     closeDialog(dialog);
   }
   function updateSave(){ $("site-editor-save").disabled=!active?.view||active.saving||!dirty(); }
@@ -40,14 +40,14 @@
     if(dialog.open||!target.revision)return;
     const id=++serial;
     active={id,target:{...target},onSaved,view:null,saving:false};
-    $("site-editor-title").textContent="编辑 "+title;
-    $("site-editor-path").textContent="";
+    $("site-editor-title").textContent=["checkiner_global","notifier"].includes(target.module)?title:title+"设置";
+    $("site-editor-path").textContent="";$("site-editor-path").closest("details").open=false;
     $("site-editor-fields").replaceChildren();
     $("site-editor-extra").value="";
     $("site-extra-details").hidden=true;
     $("site-extra-details").open=false;
     $("site-editor-hint").hidden=true;
-    $("site-editor-message").textContent="正在读取当前配置…";
+    $("site-editor-message").textContent="正在加载设置…";
     $("site-editor-save").disabled=true;
     setError("");
     dialog.showModal();
@@ -57,13 +57,13 @@
       active.view=view;active.target.revision=view.revision;
       $("site-editor-path").textContent=view.path;
       const shared=view.scope==="shared"&&["checkiner","monitor","messager","registrar"].includes(target.module);
-      $("site-editor-message").textContent=target.module==="checkiner_global"?"全局默认设置 · 独立账号配置与站点专属时间、间隔优先":shared?"全局站点参数 · 使用此配置的账号都会受到影响":target.module==="notifier"?"全局通知配置":"当前账号的独立配置";
+      $("site-editor-message").textContent=target.module==="checkiner_global"?"适用于未单独设置的签到任务。账号和站点的单独设置优先。":shared?"站点共用设置，适用于使用该站点的账号。":target.module==="notifier"?"通知设置":"仅修改当前账号。";
       $("site-editor-fields").append(...view.fields.map(showField));
       $("site-editor-extra").value=view.extra;
       $("site-extra-details").hidden=view.allow_extra===false;
       $("site-extra-details").open=!view.fields.length;
       $("site-editor-hint").hidden=false;
-      $("site-editor-hint").textContent=target.module==="checkiner_global"?"保存后热更新使用全局设置的签到任务。留空恢复程序默认值；随机延迟以分钟计。已有账号独立配置不受影响。":target.module==="checkiner"?"保存后自动同步签到配置；运行进程会确认是否生效。留空的 Bot 用户名恢复内置目标，时间或间隔继承当前配置范围的默认值。":["emby","notifier"].includes(target.module)?"保存后自动应用，无需重启；运行进程会确认是否生效。留空的非必填字段使用原有默认设置。":"保存后按概览页提示重启运行进程。留空的非必填字段将使用原有默认设置。";
+      $("site-editor-hint").textContent=target.module==="checkiner_global"?"保存后自动生效。留空恢复程序默认值。":target.module==="checkiner"?"保存后自动生效。机器人用户名留空使用原机器人；时间和间隔留空使用默认值。":["emby","notifier"].includes(target.module)?"保存后自动生效，无需重启。可选参数留空使用默认值。":"保存后需重启服务。可选参数留空使用默认值。";
       updateSave();
     }catch(e){
       if(active?.id===id){$("site-editor-message").textContent="读取失败";setError(e.message);}
@@ -91,7 +91,7 @@
       const result=await api("/sites/save",body);
       if(active?.id!==session.id)return;
       closeDialog(dialog);
-      toast(result.changed?"配置已写入高级配置":"没有需要保存的修改");
+      toast(result.changed?"已保存设置":"没有修改");
       if(session.onSaved)session.onSaved(result,session.target);
     }catch(e){if(active?.id===session.id)setError(e.message);}
     finally{
@@ -107,7 +107,7 @@
     $("service-sites-list").replaceChildren();
     for(const r of rows){
       const item=el("div","catalog-row"),info=el("div","site-list-info");
-      info.append(el("strong","",r.name),el("span","muted",(r.name===r.site?"":r.site+" · ")+(r.selected===true?"已选择":r.selected===false?"未选择":"选择状态未确认")+(configured.has(r.site)?" · 已配置":"")));
+      info.append(el("strong","",r.name),el("span","muted",(r.name===r.site?"":r.site+" · ")+(r.selected===true?"已选中":r.selected===false?"未选中":"状态未知")+(configured.has(r.site)?" · 已配置":"")));
       const b=button("编辑",()=>open({...list.target,site:r.site,revision:list.view.revision},r.name,(result,target)=>{
         const saved=list?.onSaved;
         if(list&&result.changed){list.target.revision=result.revision;list.view.revision=result.revision;loadList();}
@@ -116,17 +116,17 @@
       b.setAttribute("aria-label","编辑 "+r.site);
       item.append(info,b);$("service-sites-list").append(item);
     }
-    if(!rows.length)$("service-sites-list").append(el("p","empty","没有匹配站点；可尝试显示全部可用站点"));
+    if(!rows.length)$("service-sites-list").append(el("p","empty","没有符合条件的站点，可勾选「显示全部站点」。"));
   }
   async function loadList(){
     if(!list||loadingList)return;
     loadingList=true;const session=list;
-    $("service-sites-message").textContent="正在读取站点…";$("service-sites-list").replaceChildren();
+    $("service-sites-message").textContent="正在加载站点…";$("service-sites-list").replaceChildren();
     try{
       const view=await api("/sites/catalog",session.target);
       if(list!==session||!listDialog.open)return;
       list.view=view;
-      $("service-sites-message").textContent=(view.warning?view.warning+" · ":"")+(view.scope==="account"?"当前账号的独立配置":"全局站点参数")+(view.sites.length?" · "+view.sites.length+" 个站点":"");
+      $("service-sites-message").textContent=(view.warning?view.warning+" · ":"")+(view.scope==="account"?"当前账号设置":"站点共用设置")+(view.sites.length?" · "+view.sites.length+" 个站点":"");
       if(!view.sites.some(r=>r.selected||view.configured.includes(r.site)))$("service-sites-all").checked=true;
       renderList();
     }catch(e){if(list===session)$("service-sites-message").textContent=e.message;}
@@ -135,7 +135,7 @@
   function openList(target,title,onSaved){
     if(listDialog.open||loadingList)return;
     list={target:{...target},onSaved,view:null};$("service-sites-title").textContent=title;
-    $("service-sites-subtitle").textContent="点击单个站点编辑其配置";
+    $("service-sites-subtitle").textContent="点击站点旁的「编辑」修改设置。";
     $("service-sites-search").value="";$("service-sites-all").checked=false;
     listDialog.showModal();loadList();
   }

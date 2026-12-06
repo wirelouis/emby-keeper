@@ -41,7 +41,7 @@ def main():
         try:
             result = asyncio.run(resolve(json.load(sys.stdin)))
         except Exception:
-            result = {"error": "部分站点无法解析，请检查服务的站点选择规则"}
+            result = {"error": "部分站点无法加载，请检查站点设置。"}
     print(json.dumps(result, ensure_ascii=False))
 
 

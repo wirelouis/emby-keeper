@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .runtime import account_id, atomic_write, read_json, revision, write_json
 
-RESTART_REQUIRED = "部分配置需要重启运行进程后应用"
+RESTART_REQUIRED = "部分设置需重启服务后生效。"
 MODULES = ("checkiner", "emby", "subsonic", "monitor", "messager", "registrar", "notifier")
 
 
@@ -93,14 +93,14 @@ def validate_interval(value):
     if value == "":
         return
     if not isinstance(value, str):
-        raise ValueError("执行间隔格式无效")
+        raise ValueError("间隔格式有误")
     if re.fullmatch(r"[0-9]+", value):
         if int(value) > 0:
             return
     match = re.fullmatch(r"<\s*([0-9]+)\s*,\s*([0-9]+)\s*>", value)
     if match and 0 < int(match[1]) <= int(match[2]):
         return
-    raise ValueError("间隔请输入正整数或 <最小天数,最大天数>")
+    raise ValueError("间隔请填写正整数或范围，例如 1 或 <1,3>")
 
 
 def validate_time_range(value):
@@ -108,12 +108,12 @@ def validate_time_range(value):
         return
     from dateutil import parser
     if not isinstance(value, str) or len(value) > 80:
-        raise ValueError("执行时间格式无效")
+        raise ValueError("时间格式有误")
     match = re.fullmatch(r"<\s*(.*?)\s*,\s*(.*?)\s*>", value)
     values = [match[1], match[2]] if match else [value]
     for item in values:
         if not re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?\s*(?:[aApP][mM])?", item):
-            raise ValueError("时间请输入 HH:MM 或 <HH:MM,HH:MM>")
+            raise ValueError("时间请填写 12:00 或 <11:00,23:00>")
         parser.parse(item).time()
 
 
