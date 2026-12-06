@@ -21,21 +21,24 @@ change_handle_notifier = None
 async def _stop_notifier():
     global stream_log, stream_msg, handler_log_id, handler_msg_id
 
-    if handler_log_id is not None:
-        logger.remove(handler_log_id)
-        handler_log_id = None
-    if handler_msg_id is not None:
-        logger.remove(handler_msg_id)
-        handler_msg_id = None
-
-    if stream_log:
-        stream_log.close()
-        await stream_log.join()
-        stream_log = None
-    if stream_msg:
-        stream_msg.close()
-        await stream_msg.join()
-        stream_msg = None
+    # Remove sinks before draining queues; no new messages can enter old sinks.
+    for handler, stream in ((handler_log_id, stream_log), (handler_msg_id, stream_msg)):
+        if handler is not None:
+            if isinstance(stream, AppriseStream):
+                # Loguru's enqueued sink may wait for a network request.
+                await asyncio.to_thread(logger.remove, handler)
+            else:
+                logger.remove(handler)
+    handler_log_id = handler_msg_id = None
+    streams = [s for s in (stream_log, stream_msg) if s is not None]
+    stream_log = stream_msg = None
+    for stream in streams:
+        stream.close()
+    if streams:
+        try:
+            await asyncio.wait_for(asyncio.gather(*(s.join() for s in streams)), 25)
+        except asyncio.TimeoutError:
+            logger.warning("旧通知队列清理超时，已停止旧通知通道.")
 
 
 def _handle_config_change(*args):
@@ -60,7 +63,7 @@ def _handle_telegram_config_change(old, new):
         _handle_config_change(old, new)
 
 
-async def start_notifier():
+async def start_notifier(*, register_callbacks=True, snapshot=None):
     """消息通知初始化函数."""
     global stream_log, stream_msg, handler_log_id, handler_msg_id, change_handle_telegram, change_handle_notifier
 
@@ -83,9 +86,10 @@ async def start_notifier():
     def _formatter(record):
         return "{level}#" + formatter(record)
 
-    notifier = config.notifier
+    cfg = config if snapshot is None else snapshot
+    notifier = cfg.notifier
     if not notifier or not notifier.enabled:
-        if not change_handle_notifier:
+        if register_callbacks and not change_handle_notifier:
             change_handle_notifier = config.on_change("notifier", _handle_config_change)
         return None
 
@@ -109,14 +113,14 @@ async def start_notifier():
             filter=_filter_msg,
             enqueue=True,
         )
-        if not change_handle_notifier:
+        if register_callbacks and not change_handle_notifier:
             change_handle_notifier = config.on_change("notifier", _handle_config_change)
         return stream_log, stream_msg
 
     # Default to telegram
-    accounts = config.telegram.account
+    accounts = (cfg.telegram.account or []) if cfg.telegram else []
     account = None
-    if isinstance(notifier.account, int):
+    if isinstance(notifier.account, int) and notifier.account > 0:
         try:
             account = accounts[notifier.account - 1]
         except IndexError:
@@ -141,7 +145,7 @@ async def start_notifier():
 
         stream_log = TelegramStream(
             account=account,
-            instant=config.notifier.immediately,
+            instant=notifier.immediately,
         )
         handler_log_id = logger.add(
             stream_log,
@@ -157,14 +161,14 @@ async def start_notifier():
             format=_formatter,
             filter=_filter_msg,
         )
-        if not change_handle_telegram:
+        if register_callbacks and not change_handle_telegram:
             change_handle_telegram = config.on_change("telegram.account", _handle_telegram_config_change)
-        if not change_handle_notifier:
+        if register_callbacks and not change_handle_notifier:
             change_handle_notifier = config.on_change("notifier", _handle_config_change)
         return stream_log, stream_msg
     else:
         logger.error(f"无法找到消息推送所配置的 Telegram 账号.")
-        if not change_handle_notifier:
+        if register_callbacks and not change_handle_notifier:
             change_handle_notifier = config.on_change("notifier", _handle_config_change)
         return None
 
@@ -182,3 +186,88 @@ async def debug_notifier():
         await asyncio.gather(*[stream.join() for stream in streams if stream])
     else:
         logger.error("您当前没有配置有效的日志通知 (未启用日志通知或未配置账号), 请检查配置文件.")
+
+
+
+class HotNotifierManager:
+    """Single owner for all notification sinks in the local Web worker."""
+
+    def __init__(self):
+        self.applied_revision = None
+        self.attempted_revision = None
+        self.signature = object()
+        self.state = "updating"
+        self.error = None
+        config.on_validate(self.validate)
+
+    @staticmethod
+    def validate_settings(cfg):
+        notifier = cfg.notifier
+        if not notifier or not notifier.enabled:
+            return
+        if notifier.method == "apprise":
+            import apprise
+            try:
+                valid = bool(notifier.apprise_uri and apprise.Apprise().add(notifier.apprise_uri))
+            except Exception:
+                valid = False
+            if not valid:
+                raise ValueError("Apprise 通知地址无效或不受支持")
+        elif notifier.method == "telegram":
+            accounts = (cfg.telegram.account or []) if cfg.telegram else []
+            key = notifier.account
+            valid = (0 < key <= len(accounts)) if isinstance(key, int) else any(
+                a.phone == key for a in accounts
+            )
+            if not valid:
+                raise ValueError("Telegram 通知账号不存在")
+        else:
+            raise ValueError("通知方式仅支持 Telegram 或 Apprise")
+
+    def validate(self, candidate):
+        if candidate.notifier != config.notifier:
+            self.validate_settings(candidate)
+
+    def runtime_status(self):
+        return {"state": self.state, "revision": self.applied_revision,
+                "attempted": self.attempted_revision, "error": self.error}
+
+    async def reconcile(self):
+        snapshot = config.__subject__
+        target = config.file_revision
+        settings = snapshot.notifier
+        signature = settings.model_dump() if settings else None
+        self.attempted_revision = target
+        if signature == self.signature and not self.error:
+            self.applied_revision = target
+            return
+        self.state = "updating"
+        self.error = None
+        try:
+            self.validate_settings(snapshot)
+            await _stop_notifier()
+            # All settings are captured before awaiting network initialization.
+            streams = await asyncio.wait_for(
+                start_notifier(register_callbacks=False, snapshot=snapshot), 50
+            )
+            if settings and settings.enabled and not streams:
+                raise RuntimeError("notification initialization failed")
+            self.signature = signature
+            self.state = "active" if streams else "disabled"
+            self.applied_revision = target
+        except Exception as exc:
+            await _stop_notifier()
+            self.state = "unavailable"
+            self.error = "消息通知初始化失败，请检查通知配置及运行日志"
+            logger.error("消息通知配置更新失败: {}", type(exc).__name__)
+
+    async def run(self):
+        first = True
+        try:
+            while True:
+                if first or self.attempted_revision != config.file_revision:
+                    first = False
+                    await self.reconcile()
+                await asyncio.sleep(0.25)
+        finally:
+            await _stop_notifier()
