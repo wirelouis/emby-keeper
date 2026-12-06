@@ -1,422 +1,218 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
+import os
 import random
-from typing import List, Dict, Tuple, Type
+from datetime import datetime
+from pathlib import Path
 
 from loguru import logger
 
-from embykeeper.schedule import Scheduler
-from embykeeper.schema import TelegramAccount
 from embykeeper.config import config
+from embykeeper.schedule import Scheduler
 from embykeeper.runinfo import RunContext, RunStatus
-from embykeeper.utils import AsyncTaskPool, show_exception
-
-from .checkiner import BaseBotCheckin
+from embykeeper.runtime import account_id, read_json, write_json
 from .dynamic import extract, get_cls, get_names
 from .link import Link
 from .session import ClientsSession
-from .pyrogram import Client
-
-logger = logger.bind(scheme="telechecker")
 
 
 class CheckinerManager:
-    """签到管理器"""
+    """Reconcile individual account/site schedules without restarting the worker."""
 
     def __init__(self):
-        self._tasks: Dict[str, asyncio.Task] = {}  # phone -> task
-        self._site_tasks: Dict[str, Dict[str, asyncio.Task]] = {}  # phone -> site -> task
-        self._schedulers: Dict[str, Scheduler] = {}  # phone -> scheduler
-        self._pool = AsyncTaskPool()
+        self.tasks = {}
+        self.schedulers = {}
+        self.specs = {}
+        self.running = {}
+        self.locks = {}
+        self.history = {}
+        self.changed = asyncio.Event()
+        self.root = Path(os.environ["EK_RUNTIME_DIR"]) if os.environ.get("EK_RUNTIME_DIR") else None
+        if self.root:
+            self.history = read_json(self.root / "history.json", {}) or {}
+        config.on_validate(self.validate)
+        config.on_change("site", self.mark_changed)
+        config.on_change("checkiner", self.mark_changed)
+        config.on_change("telegram", self.mark_changed)
 
-        config.on_list_change("telegram.account", self._handle_account_change)
-        config.on_change("checkiner", self._handle_config_change)
-        config.on_change("site.checkiner", self._handle_config_change)
+    def mark_changed(self, *args):
+        self.changed.set()
 
-    def _handle_config_change(self, *args):
-        """Handle changes to the checkiner configuration"""
-        # Stop all existing schedulers
-        for phone in list(self._schedulers.keys()):
-            self.stop_account(phone)
-
-        # Reschedule all accounts with the new configuration
-        for account in config.telegram.account:
-            if account.enabled and account.checkiner:
-                scheduler = self.schedule_account(account)
-                self._pool.add(scheduler.schedule())
-
-        logger.info("已根据新的配置重新安排所有签到任务.")
-
-    def _handle_account_change(self, added: List[TelegramAccount], removed: List[TelegramAccount]):
-        """Handle account additions and removals"""
-        for account in removed:
-            self.stop_account(account.phone)
-            logger.info(f"{account.phone} 账号的签到及其计划任务已被清除.")
-
-        for account in added:
-            scheduler = self.schedule_account(account)
-            self._pool.add(scheduler.schedule())
-            logger.info(f"新增的 {account.phone} 账号的计划任务已增加.")
-
-    def stop_account(self, phone: str):
-        """Stop scheduling and running tasks for an account"""
-        # Cancel main checkin task
-        if phone in self._tasks:
-            self._tasks[phone].cancel()
-            del self._tasks[phone]
-
-        # Cancel all site-specific tasks
-        if phone in self._site_tasks:
-            for task in self._site_tasks[phone].values():
-                task.cancel()
-            del self._site_tasks[phone]
-
-        # Cancel main account scheduler
-        if phone in self._schedulers:
-            del self._schedulers[phone]
-
-        # Cancel all independent site schedulers for this account
-        keys_to_remove = []
-        for key in self._schedulers.keys():
-            if key.startswith(f"{phone}."):
-                keys_to_remove.append(key)
-
-        for key in keys_to_remove:
-            del self._schedulers[key]
-
-    def _has_independent_time_range(self, site_name: str, config_to_use) -> bool:
-        """Check if a site has independent time_range configuration"""
-        site_config = config_to_use.get_site_config(site_name)
-        return isinstance(site_config, dict) and "time_range" in site_config
-
-    def _schedule_independent_sites(self, account: TelegramAccount, config_to_use):
-        """Schedule sites with independent time_range configurations"""
-        from .dynamic import get_cls, get_names, extract
-
-        # Get checkin classes based on account config or global config
-        site = None
-        if account.site and account.site.checkiner is not None:
-            site = account.site.checkiner
-        elif config.site and config.site.checkiner is not None:
-            site = config.site.checkiner
-        else:
-            site = get_names("checkiner")
-
-        clses: List[Type[BaseBotCheckin]] = extract(get_cls("checkiner", names=site))
-
-        for cls in clses:
-            if hasattr(cls, "templ_name"):
-                site_name = cls.templ_name
-            else:
-                site_name = cls.__module__.rsplit(".", 1)[-1]
-
-            if self._has_independent_time_range(site_name, config_to_use):
-                self._schedule_independent_site(account, site_name, config_to_use)
-
-    def _schedule_independent_site(self, account: TelegramAccount, site_name: str, config_to_use):
-        """Schedule a site with independent time_range configuration"""
-        site_config = config_to_use.get_site_config(site_name)
-        site_time_range = site_config.get("time_range")
-        site_interval_days = site_config.get("interval_days", config_to_use.interval_days)
-
-        phone_masked = TelegramAccount.get_phone_masked(account.phone)
-
-        def on_next_time(t: datetime):
-            logger.info(
-                f"下一次 \"{phone_masked}\" 账号 {site_name} 站点的签到将在 {t.strftime('%m-%d %H:%M %p')} 进行."
-            )
-            date_ctx = RunContext.get_or_create(f"checkiner.date.{t.strftime('%Y%m%d')}")
-            account_ctx = RunContext.get_or_create(f"checkiner.account.{account.phone}")
-            site_ctx = RunContext.get_or_create(f"checkiner.site.{site_name}")
-            return RunContext.prepare(
-                description=f"{account.phone} 账号 {site_name} 站点签到",
-                parent_ids=[account_ctx.id, date_ctx.id, site_ctx.id],
-            )
-
-        def func(ctx: RunContext):
-            return asyncio.create_task(self._run_single_site(ctx, account, site_name))
-
-        scheduler = Scheduler.from_str(
-            func=func,
-            interval_days=site_interval_days,
-            time_range=site_time_range,
-            on_next_time=on_next_time,
-            description=f"{account.phone} 账号 {site_name} 站点签到定时任务",
-            sid=f"checkiner.{account.phone}.{site_name}",
-        )
-
-        # Store scheduler with unique key
-        scheduler_key = f"{account.phone}.{site_name}"
-        self._schedulers[scheduler_key] = scheduler
-        self._pool.add(scheduler.schedule())
-
-    def schedule_account(self, account: TelegramAccount):
-        """Schedule checkins for an account"""
-        if (not account.checkiner) or (not account.enabled):
-            return
-
-        # Use account-specific config if available, otherwise use global
-        config_to_use = account.checkiner_config or config.checkiner
-
-        # Schedule sites with independent time_range configurations
-        self._schedule_independent_sites(account, config_to_use)
-
-        def on_next_time(t: datetime):
-            phone_masked = TelegramAccount.get_phone_masked(account.phone)
-            logger.info(f"下一次 \"{phone_masked}\" 账号的签到将在 {t.strftime('%m-%d %H:%M %p')} 进行.")
-            date_ctx = RunContext.get_or_create(f"checkiner.date.{t.strftime('%Y%m%d')}")
-            account_ctx = RunContext.get_or_create(f"checkiner.account.{account.phone}")
-            return RunContext.prepare(
-                description=f"{account.phone} 账号签到",
-                parent_ids=[account_ctx.id, date_ctx.id],
-            )
-
-        def func(ctx: RunContext):
-            if account.phone in self._tasks:
-                self._tasks[account.phone].cancel()
-                del self._tasks[account.phone]
-            task = self._tasks[account.phone] = asyncio.create_task(self.run_account(ctx, account))
-            return task
-
-        scheduler = Scheduler.from_str(
-            func=func,
-            interval_days=config_to_use.interval_days,
-            time_range=config_to_use.time_range,
-            on_next_time=on_next_time,
-            description=f"{account.phone} 每日签到定时任务",
-            sid=f"checkiner.{account.phone}",
-        )
-        self._schedulers[account.phone] = scheduler
-        return scheduler
-
-    async def _task_main(self, checkiner: BaseBotCheckin, sem: asyncio.Semaphore, wait=0):
-        if config.debug_cron:
-            wait = 0.1
-        if wait > 0:
-            checkiner.log.debug(f"随机启动等待: 将等待 {wait:.2f} 分钟以启动.")
-        await asyncio.sleep(wait * 60)
-        async with sem:
-            result = await checkiner._start()
-            return checkiner, result
-
-    async def run_account(self, ctx: RunContext, account: TelegramAccount, instant: bool = False):
-        """Run checkin for a single account"""
-        async with ClientsSession([account]) as clients:
-            async for a, client in clients:
-                await self._run_account(ctx, a, client, instant)
-
-    def schedule_site(
-        self, ctx: RunContext, at: datetime, account: TelegramAccount, site: str, reschedule: bool = False
-    ) -> asyncio.Task:
-        try:
-            account_ctx = RunContext.get_or_create(f"checkiner.account.{account.phone}")
-
-            if reschedule:
-                description = f"{account.phone} 账号 {site} 站点重新签到"
-            else:
-                description = f"{account.phone} 账号 {site} 站点签到"
-
-            site_ctx = RunContext.prepare(description=description, parent_ids=[account_ctx.id, ctx.id])
-            site_ctx.reschedule = (ctx.reschedule or 0) + 1
-
-            async def _schedule():
-                # 计算延迟时间(秒)
-                delay = (at - datetime.now()).total_seconds()
-                if delay > 0:
-                    if reschedule:
-                        logger.debug(
-                            f"已安排账户 {account.phone} 的 {site} 站点在 {at.strftime('%m-%d %H:%M %p')} 重新尝试签到."
-                        )
-                    else:
-                        logger.debug(
-                            f"已安排账户 {account.phone} 的 {site} 站点在 {at.strftime('%m-%d %H:%M %p')} 签到."
-                        )
-                    await asyncio.sleep(delay)
-                if account.phone in self._site_tasks and site in self._site_tasks[account.phone]:
-                    self._site_tasks[account.phone][site].cancel()
-                    del self._site_tasks[account.phone][site]
-                await self._run_single_site(site_ctx, account, site)
-
-            task = asyncio.create_task(_schedule())
-            # Initialize _site_tasks for this phone if it doesn't exist
-            if account.phone not in self._site_tasks:
-                self._site_tasks[account.phone] = {}
-            # Store the task
-            self._site_tasks[account.phone][site] = task
-            return task
-        except Exception as e:
-            if reschedule:
-                logger.warning(f"重新安排 {site} 站点签到时间失败: {e}")
-            else:
-                logger.warning(f"安排 {site} 站点签到时间失败: {e}")
-            show_exception(e, regular=False)
-
-    async def _run_single_site(self, ctx: RunContext, account: TelegramAccount, site_name: str):
-        async with ClientsSession([account]) as clients:
-            async for _, client in clients:
-                cls = get_cls("checkiner", names=[site_name])[0]
-                config_to_use = account.checkiner_config or config.checkiner
-
-                c: BaseBotCheckin = cls(
-                    client,
-                    context=ctx,
-                    retries=config_to_use.retries,
-                    timeout=config_to_use.timeout,
-                    config=config_to_use.get_site_config(site_name),
-                )
-
-                log = logger.bind(username=client.me.full_name, name=c.name)
-
-                result = await c._start()
-                if result.status == RunStatus.SUCCESS:
-                    log.info("重新签到成功.")
-                elif result.status == RunStatus.NONEED:
-                    log.info("多次重新签到后依然为已签到状态, 已跳过.")
-                elif result.status == RunStatus.RESCHEDULE:
-                    if c.ctx.next_time:
-                        log.debug("继续等待重新签到.")
-                        self.schedule_site(ctx, c.ctx.next_time, account, site_name, reschedule=True)
-                else:
-                    log.debug("站点重新签到失败.")
-
-    async def _run_account(
-        self, ctx: RunContext, account: TelegramAccount, client: Client, instant: bool = False
-    ):
-        """Run checkins for a single user"""
-        log = logger.bind(username=client.me.full_name)
-
-        # Get checkin classes based on account config or global config
-        site = None
-        if account.site and account.site.checkiner is not None:
-            site = account.site.checkiner
-        elif config.site and config.site.checkiner is not None:
-            site = config.site.checkiner
-        else:
-            site = get_names("checkiner")
-
-        clses: List[Type[BaseBotCheckin]] = extract(get_cls("checkiner", names=site))
-
-        if not clses:
-            if site is not None:  # Only show warning if sites were specified but none were valid
-                log.warning("没有任何有效签到站点, 签到将跳过.")
-            return
-
-        if not await Link(client).auth("checkiner", log_func=log.error):
-            return
-
-        config_to_use = account.checkiner_config or config.checkiner
-        sem = asyncio.Semaphore(config_to_use.concurrency)
-        checkiners = []
-        for cls in clses:
-            if hasattr(cls, "templ_name"):
-                site_name = cls.templ_name
-            else:
-                site_name = cls.__module__.rsplit(".", 1)[-1]
-
-            # Skip sites with independent time_range configurations
-            if self._has_independent_time_range(site_name, config_to_use):
-                log.debug(f"跳过站点 {site_name}, 该站点有独立的 time_range 配置")
+    @staticmethod
+    def plan(cfg):
+        result = {}
+        for a in cfg.telegram.account or []:
+            if not a.enabled or not a.checkiner:
                 continue
-
-            site_ctx = RunContext.prepare(f"{site_name} 站点签到", parent_ids=ctx.id)
-            checkiners.append(
-                cls(
-                    client,
-                    context=site_ctx,
-                    retries=config_to_use.retries,
-                    timeout=config_to_use.timeout,
-                    config=config_to_use.get_site_config(site_name),
-                )
+            sites = a.site.checkiner if a.site and a.site.checkiner is not None else (
+                cfg.site.checkiner if cfg.site else None
             )
+            settings = a.checkiner_config or cfg.checkiner
+            if settings.concurrency is None or settings.concurrency < 1:
+                raise ValueError("签到并发数必须大于零")
+            for cls in extract(get_cls("checkiner", names=sites, strict=sites is not None)):
+                site = getattr(cls, "templ_name", None) or cls.__module__.rsplit(".", 1)[-1]
+                detail = settings.get_site_config(site)
+                key = (a.phone, site, cls.__name__)
+                # Compare actual settings, not class identity (templates create classes).
+                signature = (a.model_dump(exclude={"site", "checkiner_config"}),
+                             settings.model_dump(exclude_none=True, exclude=set(settings.model_extra or {})),
+                             detail)
+                scheduler = Scheduler.from_str(
+                    lambda ctx: None, str(detail.get("interval_days", settings.interval_days)),
+                    detail.get("time_range", settings.time_range),
+                    sid=f"checkiner.{a.phone}.{site}.{cls.__name__}", cancel_running=True,
+                )
+                if isinstance(scheduler.days, list) and scheduler.days[0] > scheduler.days[1]:
+                    raise ValueError("签到间隔范围无效")
+                result[key] = (signature, a, cls, settings, detail, scheduler)
+        return result
 
-        tasks = []
-        names = []
-        for c in checkiners:
-            names.append(c.name)
-            wait = 0 if instant else random.uniform(0, config_to_use.random_start)
-            task = self._task_main(c, sem, wait)
-            tasks.append(task)
+    def validate(self, candidate):
+        self.plan(candidate)
 
-        if names:
-            log.info(f'已启用签到器: {", ".join(names)}')
+    def history_key(self, key):
+        return ":".join((account_id(key[0]), key[1], key[2]))
 
-        results: List[Tuple[BaseBotCheckin, RunContext]] = await asyncio.gather(*tasks)
+    def publish(self):
+        if not self.root:
+            return
+        rows = []
+        for key, spec in sorted(self.specs.items()):
+            scheduler = self.schedulers.get(key)
+            rows.append({
+                "account": account_id(key[0]), "site": key[1], "name": getattr(spec[2], "name", None) or key[1],
+                "variant": key[2], "running": key in self.running,
+                "next": scheduler.next_time.isoformat() if scheduler else None,
+                "history": self.history.get(self.history_key(key), [])[-30:],
+            })
+        write_json(self.root / "status.json", {
+            "pid": os.getpid(), "at": datetime.now().isoformat(),
+            "revision": config.file_revision, "requested": config.file_requested_revision,
+            "error": config.file_error, "sites": rows,
+            "commands": getattr(self, "commands", {}),
+        })
 
-        failed = []
-        ignored = []
-        successful = []
-        checked = []
-
-        for c, result in results:
-            if result.status == RunStatus.IGNORE:
-                ignored.append(c.name)
-            elif result.status == RunStatus.SUCCESS:
-                successful.append(c.name)
-            elif result.status == RunStatus.NONEED:
-                checked.append(c.name)
-            elif result.status == RunStatus.RESCHEDULE:
-                if hasattr(c, "templ_name"):
-                    site_name = c.templ_name
-                else:
-                    site_name = cls.__module__.rsplit(".", 1)[-1]
-                if c.ctx.next_time:
-                    self.schedule_site(ctx, c.ctx.next_time, account, site_name, reschedule=True)
-                checked.append(c.name)
-            else:
-                failed.append(c.name)
-
-        spec = f"共{len(successful) + len(checked) + len(failed) + len(ignored)}个"
-        if successful:
-            spec += f", {len(successful)}成功"
-        if checked:
-            spec += f", {len(checked)}已签到而跳过"
-        if failed:
-            spec += f", {len(failed)}失败"
-        if ignored:
-            spec += f", {len(ignored)}跳过"
-
-        if failed:
-            msg = "签到部分失败" if successful else "签到失败"
-            log.bind(log=True).error(f"{msg} ({spec}): {', '.join(failed)}")
-        else:
-            log.bind(log=True).info(f"签到成功 ({spec}).")
-
-    def new_ctx(self):
-        now = datetime.now()
-        ctx = RunContext.get_or_create(
-            f"checkiner.run.{now.timestamp()}",
-            description=f"{now.strftime('%Y-%m-%d')} 签到",
-        )
-        return ctx
-
-    async def run_all(self, instant: bool = False):
-        """Run checkins for all enabled accounts without scheduling"""
-        accounts = [a for a in config.telegram.account if a.enabled and a.checkiner]
-        tasks = [
-            asyncio.create_task(self.run_account(RunContext.prepare("运行全部签到器"), account, instant))
-            for account in accounts
-        ]
-        try:
-            await asyncio.gather(*tasks)
-        except asyncio.CancelledError:
-            for task in tasks:
-                if not task.done():
+    async def reconcile(self):
+        plan = self.plan(config)
+        removed = [k for k in self.specs if k not in plan or self.specs[k][0] != plan[k][0]]
+        pending = []
+        for key in removed:
+            for task in (self.tasks.pop(key, None), self.running.get(key)):
+                if task and not task.done():
                     task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+                    pending.append(task)
+            self.schedulers.pop(key, None)
+            self.specs.pop(key, None)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        added = 0
+        for key, spec in plan.items():
+            if key in self.specs:
+                continue
+            added += 1
+            self.specs[key] = spec
+            scheduler = spec[-1]
+            scheduler.func = lambda ctx, k=key: self.execute(k)
+            self.schedulers[key] = scheduler
+            self.tasks[key] = asyncio.create_task(scheduler.schedule())
+        logger.info(f"签到计划同步完成: 新增/更新 {added}, 移除/更新 {len(removed)}, 当前 {len(plan)} 个签到器.")
+        self.publish()
+
+    async def execute(self, key, instant=False):
+        if key not in self.specs or key in self.running:
+            return
+        task = asyncio.current_task()
+        self.running[key] = task
+        _, account, cls, settings, detail, _ = self.specs[key]
+        ctx = None
+        status, info = "ERROR", "签到未完成"
+        try:
+            if not instant and settings.random_start:
+                await asyncio.sleep(random.uniform(0, settings.random_start) * 60)
+            lock = self.locks.setdefault(account.phone, asyncio.Semaphore(settings.concurrency))
+            async with lock:
+                async with ClientsSession([account]) as clients:
+                    async for _, client in clients:
+                        if not await Link(client).auth("checkiner"):
+                            info = "签到服务授权失败"
+                            break
+                        ctx = RunContext.prepare(f"{key[1]} 站点签到")
+                        checker = cls(client, context=ctx, retries=settings.retries,
+                                      timeout=settings.timeout, config=detail)
+                        result = await checker._start()
+                        status = result.status.name
+                        info = result.status_info or status
+                        # Respect existing checker-requested retry time.
+                        while result.status == RunStatus.RESCHEDULE and result.next_time:
+                            delay = (result.next_time - datetime.now()).total_seconds()
+                            await asyncio.sleep(max(0, delay))
+                            retry = RunContext.prepare(f"{key[1]} 站点重新签到")
+                            retry.reschedule = (result.reschedule or 0) + 1
+                            checker = cls(client, context=retry, retries=settings.retries,
+                                          timeout=settings.timeout, config=detail)
+                            result = await checker._start()
+                            status, info = result.status.name, result.status_info or result.status.name
+                        break
+        except asyncio.CancelledError:
+            status, info = "CANCELLED", "任务已取消"
+            if ctx and not ctx.end_time:
+                ctx.finish(RunStatus.CANCELLED)
             raise
+        except Exception:
+            logger.exception("签到任务异常")
+            if ctx and not ctx.end_time:
+                ctx.finish(RunStatus.ERROR)
+        finally:
+            self.running.pop(key, None)
+            history = self.history.setdefault(self.history_key(key), [])
+            history.append({"at": datetime.now().isoformat(), "status": status})
+            del history[:-90]
+            if self.root:
+                write_json(self.root / "history.json", self.history)
+            logger.info(f"{key[1]}: {info}")
+            self.publish()
+
+    async def run_all(self, instant=False):
+        self.specs = self.plan(config)
+        await asyncio.gather(*(self.execute(k, instant=True) for k in list(self.specs)))
+        self.specs.clear()
 
     async def schedule_all(self):
-        """Start scheduling checkins for all accounts"""
-
-        for a in config.telegram.account:
-            if a.enabled and a.checkiner:
-                scheduler = self.schedule_account(a)
-                self._pool.add(scheduler.schedule())
-
-        if not self._schedulers:
-            logger.info("没有需要执行的 Telegram 机器人签到任务")
-            return None
-
-        await self._pool.wait()
+        self.commands = {}
+        self.specs.clear()
+        try:
+            await self.reconcile()
+            while True:
+                try:
+                    await asyncio.wait_for(self.changed.wait(), timeout=2)
+                except asyncio.TimeoutError:
+                    pass
+                if self.changed.is_set():
+                    self.changed.clear()
+                    await self.reconcile()
+                if self.root:
+                    for path in sorted(self.root.glob("command-*.json")):
+                        command = read_json(path, {}) or {}
+                        cid = path.stem
+                        path.unlink()
+                        key = next((k for k in self.specs if account_id(k[0]) == command.get("account")
+                                    and k[1] == command.get("site") and k[2] == command.get("variant")), None)
+                        if key and key not in self.running:
+                            task = asyncio.create_task(self.execute(key, instant=True))
+                            self.running[key] = task
+                            # execute reserves the slot itself; release reservation just before entry.
+                            self.running.pop(key, None)
+                            await asyncio.sleep(0)
+                            self.commands[cid] = "accepted"
+                        else:
+                            self.commands[cid] = "unavailable"
+                        while len(self.commands) > 100:
+                            self.commands.pop(next(iter(self.commands)))
+                self.publish()
+        finally:
+            tasks = set(self.tasks.values()) | set(self.running.values())
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
