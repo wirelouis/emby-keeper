@@ -61,6 +61,8 @@ with sync_playwright() as p:
     expect(page.locator("#site-editor-dialog")).to_be_visible()
     expect(page.locator("#site-editor-path")).to_contain_text("bibi")
     expect(page.locator("#site-editor-message")).to_contain_text("全局站点参数")
+    expect(page.locator("#site-field-bot_username")).to_be_visible()
+    page.locator("#site-field-bot_username").fill("@NewCheckinBot")
     page.locator("#site-field-time_range").fill("23:59")
     page.locator("#site-field-interval_days").fill("2")
     page.locator("#site-editor-save").click()
@@ -68,16 +70,27 @@ with sync_playwright() as p:
     expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
     import tomllib
     raw = page.request.get(base + "/config/current").json()
-    assert tomllib.loads(raw)["checkiner"]["bibi"] == {"interval_days": 2, "time_range": "23:59"}
+    assert tomllib.loads(raw)["checkiner"]["bibi"] == {"interval_days": 2, "time_range": "23:59", "bot_username": "NewCheckinBot"}
     assert page.request.get(base + "/checkins/status").json()["pid"] == site_pid
     # Reopening the editor sees the same persisted settings; clearing restores inheritance.
     page.get_by_role("button", name="编辑 bibi", exact=True).click()
     expect(page.locator("#site-field-time_range")).to_have_value("23:59")
+    expect(page.locator("#site-field-bot_username")).to_have_value("NewCheckinBot")
+    page.locator("#site-field-bot_username").fill("")
     page.locator("#site-field-time_range").fill("")
     page.locator("#site-field-interval_days").fill("")
     page.locator("#site-editor-save").click()
     expect(page.locator("#site-editor-dialog")).not_to_be_visible()
     expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    page.locator("#checkin-global").click()
+    expect(page.locator("#site-editor-path")).to_have_text("checkiner")
+    expect(page.locator("#site-field-retries")).to_be_visible()
+    page.locator("#site-field-retries").fill("3")
+    page.locator("#site-editor-save").click()
+    expect(page.locator("#site-editor-dialog")).not_to_be_visible()
+    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    assert tomllib.loads(page.request.get(base + "/config/current").json())["checkiner"]["retries"] == 3
+    assert page.request.get(base + "/checkins/status").json()["pid"] == site_pid
     # Polling must not recreate focused controls.
     page.locator("#search").fill("bibi")
     page.locator("#search").focus()
@@ -107,7 +120,7 @@ with sync_playwright() as p:
     expect(page.locator("#total")).to_have_text("0", timeout=60000)
     page.get_by_role("link", name="概览", exact=True).click()
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
-    # Stage a media account (dummy credentials, not active because CLI -c).
+    # Add a dummy media account with a future schedule; confirm live application.
     media = page.locator(".module-card").filter(has=page.get_by_role("heading", name="Emby 保活", exact=True))
     media.get_by_role("button", name="管理设置").click()
     page.locator("#add-media").click()
@@ -115,8 +128,11 @@ with sync_playwright() as p:
     page.locator("#media-url").fill("https://example.org")
     page.locator("#media-user").fill("ci-test")
     page.locator("#media-password").fill("ci-only-secret")
+    page.locator("#edit-interval").fill("10")
+    page.locator("#edit-time").fill("23:59")
     page.locator("#edit-save").click()
-    expect(page.locator("#status-title")).to_have_text("配置已保存，等待应用", timeout=60000)
+    expect(page.locator("#module-rows")).to_contain_text("CI dummy")
+    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
     expect(page.locator("#module-rows")).to_contain_text("CI dummy")
     # Existing media site is editable without exposing its stored password.
     page.locator("#module-rows").get_by_role("button", name="编辑", exact=True).click()
@@ -132,6 +148,8 @@ with sync_playwright() as p:
     edited = tomllib.loads(raw)["emby"]["account"][0]
     assert edited["username"] == "ci-new-user" and edited["password"] == "ci-only-secret"
     assert edited["time"] == [120, 240]
+    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    assert page.request.get(base + "/modules/status").json()["pid"] == site_pid
     # Each Telegram service exposes a separate site catalog, even with the feature disabled.
     monitor = page.locator(".module-card").filter(has=page.get_by_role("heading", name="群组监控", exact=True))
     monitor.get_by_role("button", name="管理设置").click()
@@ -149,11 +167,15 @@ with sync_playwright() as p:
     page.locator("#service-sites-close").click()
     media.get_by_role("button", name="管理设置").click()
     expect(page.locator("#module-rows")).to_contain_text("CI edited")
-    # Restore must keep original process and discard staged non-checkin changes.
+    # Restore discards only staged monitor changes, preserving applied media edits.
+    expect(page.locator("#status-title")).to_have_text("配置已保存，等待应用", timeout=60000)
     page.on("dialog", lambda dialog: dialog.accept())
     page.locator("#restore").click()
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#module-rows")).to_contain_text("CI edited")
+    page.locator("#module-rows").get_by_role("button", name="移除", exact=True).click()
     expect(page.locator("#module-rows")).not_to_contain_text("CI edited")
+    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
     # Verify the unified shell and actual CodeMirror editor on the same running worker.
     state = page.request.get(base + "/modules/status").json()
     pid = state["pid"]
