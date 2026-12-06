@@ -24,9 +24,13 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: python -m pip install --upgrade pip
-      - run: python -m pip install . pytest
+      - run: python -m pip install . pytest pytest-timeout
       - run: python -m compileall -q embykeeper embykeeperweb tests
-      - run: python -m pytest -q
+      - name: Run offline unit tests
+        timeout-minutes: 5
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
       - run: node --check embykeeperweb/templates/assets/js/checkins.js && node --check embykeeperweb/templates/assets/js/config.js
 
   docker-smoke:

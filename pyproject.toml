@@ -66,3 +66,7 @@ extend-exclude = '''
   # | .*.toml
 )
 '''
+
+[tool.pytest.ini_options]
+# Bot modules and standalone debug scripts are not automated tests.
+testpaths = ["tests"]
