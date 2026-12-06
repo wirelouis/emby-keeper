@@ -68,6 +68,19 @@ app.config["config"] = ""
 
 version = f"V{__version__}"
 
+
+@app.context_processor
+def workspace_context():
+    vendor = Path(app.static_folder) / "vendor"
+    return {
+        "version": version,
+        "local_web": bool(app.config.get("local_config")),
+        "vendor_assets": all((vendor / name).is_file() for name in (
+            "xterm.js", "xterm.css", "addon-fit.js", "addon-search.js",
+            "socket.io.min.js", "codemirror.js", "codemirror.css", "toml.js",
+        )),
+    }
+
 # 创建蓝图
 bp = Blueprint("main", __name__)
 

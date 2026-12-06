@@ -1,7 +1,7 @@
 {% extends "_workspace.html" %}{% set page = "dashboard" %}
 {% block title %}服务概览 · Embykeeper{% endblock %}
 {% block content %}
-<div class="page-heading"><div><h1>服务概览</h1><p class="muted">统一管理签到、保活和 Telegram 服务。<span class="mono">{{ version }}</span></p></div><div class="actions"><a class="btn" href="{{ prefix }}/console">运行日志</a><a class="btn primary" href="{{ prefix }}/checkins">签到管理</a></div></div>
+<div class="page-heading"><div><h1>服务概览</h1><p class="muted">统一管理签到、保活和 Telegram 服务。</p></div><div class="actions"><a class="btn primary" href="{{ prefix }}/checkins">签到管理</a></div></div>
 <section class="panel statusbar" aria-live="polite"><div><div class="status-line"><span class="dot" id="status-dot"></span><strong id="status-title">正在连接…</strong></div><p class="muted status-detail" id="status-detail"></p><details><summary>技术详情</summary><p id="revision"></p></details></div><div class="actions"><button id="restore" class="btn danger small" hidden>恢复有效配置</button><button id="restart" class="btn small" disabled>重启运行进程</button></div></section>
 <div id="unsupported" class="panel panel-pad" hidden><h2>当前部署模式</h2><p class="muted">可视化设置仅适用于本地 Docker 配置。请继续使用高级配置或运行日志。</p></div>
 <div class="module-grid" id="module-grid" aria-label="功能模块"></div>
