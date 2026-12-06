@@ -47,7 +47,7 @@ async function request(path,body){
   }finally{clearTimeout(timer);}
 }
 function discard(){
-  return !dirty()||confirm("当前未保存，确定放弃？");
+  return !dirty()||confirm("放弃未保存的修改？");
 }
 async function load(first=false){
   if(busy||(!first&&!discard()))return;
@@ -88,7 +88,7 @@ async function confirmRevision(expected,token){
       if(token!==generation)return;
       if(!response.ok)break;
       if(data.desired!==expected){
-        tell("配置已被修改","配置已在其他页面更新，请重新读取。","wait");awaiting=false;return;
+        tell("配置已更新","请重新读取后再编辑。","wait");awaiting=false;return;
       }
       if(data.applied){
         tell("配置已生效","已加载最新设置。","good");toast("配置已生效");awaiting=false;return;
@@ -116,7 +116,7 @@ async function save(){
     original=draft;
     if(data&&data.saved){
       revision=data.revision;
-      tell("配置已保存","正在应用配置…","wait");
+      tell("正在应用配置","配置已保存，正在等待生效。","wait");
       confirmRevision(revision,token);
     }else{
       tell("配置已保存","托管部署可能需要更新环境变量或重启。","good");
