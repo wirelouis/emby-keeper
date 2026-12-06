@@ -9,12 +9,19 @@ if (window.CodeMirror && CodeMirror.fromTextArea) {
     indentWithTabs:false,readOnly:true,inputStyle:"textarea",
   });
   editor.getInputField().setAttribute("aria-label","TOML 配置编辑器");
-  editor.on("change",draw);
-} else input.addEventListener("input",draw);
+  editor.on("change",onEdit);
+} else input.addEventListener("input",onEdit);
 const value=()=>editor?editor.getValue():input.value;
 const setValue=text=>{if(editor)editor.setValue(text);else input.value=text;};
 const dirty=()=>ready&&value()!==original;
 const tell=(title,detail,tone="")=>status(null,title,detail,tone);
+function onEdit(){
+  if(!busy&&ready){
+    if(awaiting){generation++;awaiting=false;}
+    tell(dirty()?"有未保存的修改":"配置与已保存版本一致",dirty()?"保存后才会更新运行配置。":"如需确认运行状态，请查看概览。",dirty()?"wait":"good");
+  }
+  draw();
+}
 function draw(){
   const text=value();
   $("editor-meta").textContent=text.split("\n").length+" 行 · TOML";

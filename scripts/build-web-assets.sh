@@ -16,5 +16,7 @@ cp node_modules/codemirror/lib/codemirror.css "$out/codemirror.css"
 cp node_modules/codemirror/mode/toml/toml.js "$out/toml.js"
 for item in @xterm/xterm @xterm/addon-fit @xterm/addon-search socket.io-client codemirror; do
   name="$(printf '%s' "$item" | tr '/' '-')"
-  cp "node_modules/$item/LICENSE" "$out/licenses/$name.txt"
+  license="$(find "node_modules/$item" -maxdepth 1 -type f \( -iname "license" -o -iname "license.*" -o -iname "copying" \) -print -quit)"
+  test -n "$license"
+  cp "$license" "$out/licenses/$name.txt"
 done

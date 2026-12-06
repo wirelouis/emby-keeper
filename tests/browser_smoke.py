@@ -106,7 +106,7 @@ with sync_playwright() as p:
     expect(page.locator("nav [aria-current=page]")).to_have_text("高级配置")
     expect(page.locator(".CodeMirror")).to_be_visible()
     original = page.evaluate("document.querySelector('.CodeMirror').CodeMirror.getValue()")
-    page.evaluate("(text) => document.querySelector('.CodeMirror').CodeMirror.setValue(text)", original + "\\n# UI smoke test\\n")
+    page.evaluate("(text) => document.querySelector('.CodeMirror').CodeMirror.setValue(text)", original + "\n# UI smoke test\n")
     expect(page.locator("#dirty-indicator")).to_be_visible()
     page.locator("#save-btn").click()
     expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
