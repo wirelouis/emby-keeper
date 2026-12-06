@@ -494,6 +494,7 @@ class ClientsSession:
                     result = self.pool[a.phone]
                     if not result:
                         await self.done.put((a, None))
+                        continue
                     client, ref = result
                     ref += 1
                     self.pool[a.phone] = (client, ref)

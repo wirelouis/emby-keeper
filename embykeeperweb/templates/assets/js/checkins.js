@@ -91,7 +91,7 @@ async function refresh(){
       notice(state.commands[command.id]==="accepted"?"签到请求已接受，请查看运行结果":"签到请求未执行，请重试");command=null;
     } else if(command&&Date.now()-command.at>35000){notice("签到请求未收到确认");command=null;}
     render();
-  }catch(e){$("sync").textContent="连接失败："+e.message;state.applied=false;render();}
+  }catch(e){state={...state, applied:false, online:false};render();$("sync").textContent="连接失败："+e.message;}
 }
 async function change(site,enabled){
   if(busy||!state.applied)return;

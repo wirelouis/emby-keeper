@@ -71,6 +71,7 @@ class Scheduler:
         description: str = None,
         on_next_time: Callable[[datetime], None] = None,
         cancel_running: bool = False,
+        debug_cron: bool = None,
     ):
         """
         Args:
@@ -83,7 +84,7 @@ class Scheduler:
             on_next_time: 回调函数, 在计算出下一次执行时间时调用
         """
         self.func = func
-        if config.debug_cron:
+        if (config.debug_cron if debug_cron is None else debug_cron):
             logger.warning(f"计划任务调试模式下任务开始时间被调整为10秒后: {description}")
             debug_time = (datetime.now() + timedelta(seconds=10)).time()
             self.days = 0

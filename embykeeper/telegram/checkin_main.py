@@ -33,6 +33,8 @@ class CheckinerManager:
         self.applied_revision = None
         self.reconcile_error = None
         self.commands = {}
+        self.startup_retries = {}
+        self.manual_tasks = set()
         self.changed = asyncio.Event()
         self.root = Path(os.environ["EK_RUNTIME_DIR"]) if os.environ.get("EK_RUNTIME_DIR") else None
         if self.root:
@@ -48,7 +50,7 @@ class CheckinerManager:
     @staticmethod
     def plan(cfg):
         result = {}
-        accounts = cfg.telegram.account or []
+        accounts = (cfg.telegram.account or []) if cfg.telegram else []
         if len({a.phone for a in accounts}) != len(accounts):
             raise ValueError("Telegram 账号重复")
         for a in accounts:
@@ -58,7 +60,7 @@ class CheckinerManager:
                 cfg.site.checkiner if cfg.site else None
             )
             settings = a.checkiner_config or cfg.checkiner
-            if settings.concurrency is None or settings.concurrency < 1:
+            if settings is None or settings.concurrency is None or settings.concurrency < 1:
                 raise ValueError("签到并发数必须大于零")
             if settings.random_start is None or settings.random_start < 0:
                 raise ValueError("签到随机延迟不能为负数")
@@ -78,6 +80,7 @@ class CheckinerManager:
                     lambda ctx: None, str(detail.get("interval_days", settings.interval_days)),
                     detail.get("time_range", settings.time_range),
                     sid=f"checkiner.{a.phone}.{site}.{cls.__name__}", cancel_running=True,
+                    debug_cron=bool(cfg.debug_cron),
                 )
                 if isinstance(scheduler.days, list) and scheduler.days[0] > scheduler.days[1]:
                     raise ValueError("签到间隔范围无效")
@@ -86,6 +89,14 @@ class CheckinerManager:
 
     def validate(self, candidate):
         self.plan(candidate)
+        old = (config.telegram.account or []) if config.telegram else []
+        new = (candidate.telegram.account or []) if candidate.telegram else []
+        # Session credentials and proxy changes require a fresh shared Telegram pool.
+        old_identity = {a.phone: (a.api_id, a.api_hash, a.session) for a in old}
+        new_identity = {a.phone: (a.api_id, a.api_hash, a.session) for a in new}
+        changed_credentials = any(old_identity[p] != new_identity[p] for p in old_identity.keys() & new_identity.keys())
+        if self.root and (changed_credentials or config.proxy != candidate.proxy or config.mongodb != candidate.mongodb):
+            raise ValueError("账号凭据、代理或缓存连接变更需要重启，签到站点增减无需重启")
 
     def history_key(self, key):
         return ":".join((account_id(key[0]), key[1], key[2]))
@@ -145,11 +156,11 @@ class CheckinerManager:
         logger.info(f"签到计划同步完成: 新增/更新 {added}, 移除/更新 {len(removed)}, 当前 {len(plan)} 个签到器.")
         self.publish()
 
-    async def execute(self, key, instant=False):
+    async def execute(self, key, instant=False, defer_retry=False, retry_count=0, retry_at=None):
         if key not in self.specs or key in self.running:
             return
         history = self.history.setdefault(self.history_key(key), [])
-        if not instant and history:
+        if not instant and retry_at is None and history:
             last = history[-1]
             if last.get("manual") and last.get("status") in ("SUCCESS", "NONEED") and last.get("at", "")[:10] == datetime.now().date().isoformat():
                 logger.info(f"{key[1]} 今日已手动签到, 跳过本次计划.")
@@ -159,12 +170,15 @@ class CheckinerManager:
         ctx = None
         status, info = "ERROR", "签到未完成"
         try:
-            if not instant and settings.random_start and "time_range" not in detail:
+            if retry_at is not None:
+                self.retry_at[key] = retry_at.isoformat()
+                await asyncio.sleep(max(0, (retry_at - datetime.now()).total_seconds()))
+                self.retry_at.pop(key, None)
+            elif not instant and settings.random_start and "time_range" not in detail:
                 await asyncio.sleep(random.uniform(0, settings.random_start) * 60)
             if account.phone not in self.locks:
                 self.locks[account.phone] = (settings.concurrency, asyncio.Semaphore(settings.concurrency))
             _, semaphore = self.locks[account.phone]
-            retry_count = 0
             while key in self.specs:
                 result = None
                 async with semaphore:
@@ -186,6 +200,9 @@ class CheckinerManager:
                 if result is None or result.status != RunStatus.RESCHEDULE or not result.next_time:
                     break
                 retry_count += 1
+                if defer_retry:
+                    self.startup_retries[key] = (retry_count, result.next_time)
+                    break
                 self.retry_at[key] = result.next_time.isoformat()
                 self.publish()
                 await asyncio.sleep(max(0, (result.next_time - datetime.now()).total_seconds()))
@@ -213,9 +230,21 @@ class CheckinerManager:
             (log.error if status in ("FAIL", "ERROR") else log.info)(f"{key[1]}: {info}")
             self.publish()
 
+    def launch(self, key, **kwargs):
+        task = asyncio.create_task(self.execute(key, **kwargs))
+        self.manual_tasks.add(task)
+
+        def done(t):
+            self.manual_tasks.discard(t)
+            if not t.cancelled() and t.exception():
+                logger.error("独立签到任务异常")
+
+        task.add_done_callback(done)
+        return task
+
     async def run_all(self, instant=False):
         self.specs = self.plan(config)
-        await asyncio.gather(*(self.execute(k, instant=True) for k, spec in list(self.specs.items())
+        await asyncio.gather(*(self.execute(k, instant=True, defer_retry=True) for k, spec in list(self.specs.items())
                                if "time_range" not in spec[4]))
         self.specs.clear()
 
@@ -224,6 +253,10 @@ class CheckinerManager:
         self.specs.clear()
         try:
             await self.reconcile()
+            for key, (count, when) in self.startup_retries.items():
+                if key in self.specs:
+                    self.launch(key, instant=True, retry_count=count, retry_at=when)
+            self.startup_retries.clear()
             while True:
                 try:
                     await asyncio.wait_for(self.changed.wait(), timeout=2)
@@ -251,7 +284,7 @@ class CheckinerManager:
                         if (key and key not in self.running and fresh and command.get("pid") == os.getpid()
                                 and command.get("revision") == self.applied_revision
                                 and self.applied_revision == config.file_revision and not config.file_error):
-                            asyncio.create_task(self.execute(key, instant=True))
+                            self.launch(key, instant=True)
                             await asyncio.sleep(0)
                             self.commands[cid] = "accepted"
                         else:
@@ -260,7 +293,7 @@ class CheckinerManager:
                             self.commands.pop(next(iter(self.commands)))
                 self.publish()
         finally:
-            tasks = set(self.tasks.values()) | set(self.running.values())
+            tasks = set(self.tasks.values()) | set(self.running.values()) | self.manual_tasks
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

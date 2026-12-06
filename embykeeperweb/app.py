@@ -182,6 +182,8 @@ def config_save():
     if not is_authenticated():
         return "Not authenticated", 401
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "请求格式无效"}), 400
     data = body.get("config")
     # Parse with tomllib to get clean dict without comments
     try:
@@ -224,7 +226,7 @@ def local_status():
     except OSError:
         return {"available": True, "online": False, "applied": False, "error": "配置文件暂不可读"}
     try:
-        fresh = (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
+        fresh = 0 <= (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
     except (KeyError, ValueError, TypeError):
         fresh = False
     online = bool(proc and proc.poll() is None and status.get("pid") == proc.pid and fresh)
@@ -244,9 +246,12 @@ def checkin_status():
             status["accounts"] = [{"id": account_id(a.phone), "name": a.get_phone_masked(a.phone),
                                    "enabled": bool(a.enabled and a.checkiner)}
                                   for a in cfg.telegram.account or []]
-            status["catalog"] = sorted(get_names("checkiner", allow_ignore=True))
         except Exception:
             status["accounts"] = []
+        try:
+            status["catalog"] = sorted(get_names("checkiner", allow_ignore=True))
+        except Exception:
+            status["catalog"] = []
     response = jsonify(status)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -259,6 +264,8 @@ def checkin_change():
     if not local:
         return jsonify({"error": "当前部署方式不支持"}), 409
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "请求格式无效"}), 400
     site = body.get("site")
     if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site):
         return jsonify({"error": "站点名称无效"}), 400
@@ -310,12 +317,14 @@ def checkin_change():
 @login_required
 def checkin_run():
     body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "请求格式无效"}), 400
     status = local_status()
     if not status.get("applied"):
         return jsonify({"error": "运行进程未确认当前配置"}), 409
     row = next((r for r in status["sites"] if all(r.get(k) == body.get(k)
                 for k in ("account", "site", "variant"))), None)
-    if not row or row["running"]:
+    if not row or row["running"] or not row.get("scheduled"):
         return jsonify({"error": "站点未启用或正在执行"}), 409
     cid = "command-" + uuid.uuid4().hex
     write_json(app.config["runtime_dir"] / (cid + ".json"),
@@ -331,7 +340,7 @@ def healthz():
 
 @bp.route("/heartbeat")
 def heartbeat():
-    if app.config["proc"] is None:
+    if app.config["proc"] is None or app.config["proc"].poll() is not None:
         start_proc()
         return jsonify({"status": "restarted", "pid": app.config["proc"].pid}), 201
     else:

@@ -44,7 +44,7 @@ class ConfigManager(ProxyBase):
         self.public = False
 
         self._basedir = None
-        self._conf_file = conf_file
+        self._conf_file = Path(conf_file).absolute() if conf_file else None
         self._cache = None
         self._observer = None
         self._validators = []
@@ -649,13 +649,13 @@ class ConfigManager(ProxyBase):
                 raise ValueError("配置校验失败")
             self.file_revision = revision
             self.file_error = None
-            if path is not None and self._conf_file != path:
+            if path is not None and (self._conf_file != path or self._observer is None or self._observer.done()):
                 self._conf_file = path
                 await self.start_observer()
             if revision:
                 logger.info(f"配置已载入 (版本 {revision[:12]}), 等待任务管理器确认.")
             return True
-        except (OSError, UnicodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+        except Exception as exc:
             # Do not echo raw TOML or credentials in status responses.
             if isinstance(exc, tomllib.TOMLDecodeError):
                 self.file_error = "TOML 格式错误, 请检查配置文件"
@@ -663,8 +663,11 @@ class ConfigManager(ProxyBase):
                 self.file_error = "配置文件暂不可读"
             elif isinstance(exc, UnicodeError):
                 self.file_error = "配置文件编码必须为 UTF-8"
-            else:
+            elif isinstance(exc, ValueError):
                 self.file_error = str(exc)
+            else:
+                self.file_error = "配置校验异常，请检查控制台"
+                logger.exception("配置校验异常")
             logger.error(f"配置未应用: {self.file_error}; 保留上一次有效配置.")
             return False
 
