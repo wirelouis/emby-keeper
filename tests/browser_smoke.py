@@ -35,13 +35,13 @@ with sync_playwright() as p:
     page.locator("input[type=password]").fill(password)
     page.locator("button[type=submit]").click()
     page.wait_for_url("**/dashboard")
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     expect(page.locator("#module-grid .module-card")).to_have_count(7)
     expect(page.locator("#module-grid .module-group")).to_have_count(4)
     expect(page.locator("nav [aria-current=page]")).to_have_text("概览")
     page.screenshot(path=str(artifacts / "overview-light.png"), full_page=True)
     page.get_by_role("link", name="签到管理", exact=True).first.click()
-    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     expect(page.locator("#total")).to_have_text("0")
     page.locator("#manage").click()
     expect(page.locator("#catalog-dialog")).to_be_visible()
@@ -49,10 +49,10 @@ with sync_playwright() as p:
     page.locator('input[data-site="bibi"]').check()
     page.locator("#catalog-search").fill("cc")
     page.locator('input[data-site="cc"]').check()
-    expect(page.locator("#catalog-count")).to_contain_text("2 项修改")
+    expect(page.locator("#catalog-count")).to_contain_text("2 项待保存")
     page.locator("#catalog-save").click()
     expect(page.locator("#total")).to_have_text("2", timeout=60000)
-    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效")
+    expect(page.locator("#status-title")).to_have_text("配置已生效")
     page.screenshot(path=str(artifacts / "checkins-light.png"), full_page=True)
     # Edit exactly one enabled site, verify its advanced config and same worker PID.
     state = page.request.get(base + "/checkins/status").json()
@@ -60,14 +60,14 @@ with sync_playwright() as p:
     page.get_by_role("button", name="编辑 bibi", exact=True).click()
     expect(page.locator("#site-editor-dialog")).to_be_visible()
     expect(page.locator("#site-editor-path")).to_contain_text("bibi")
-    expect(page.locator("#site-editor-message")).to_contain_text("全局站点参数")
+    expect(page.locator("#site-editor-message")).to_contain_text("站点共用设置")
     expect(page.locator("#site-field-bot_username")).to_be_visible()
     page.locator("#site-field-bot_username").fill("@NewCheckinBot")
     page.locator("#site-field-time_range").fill("23:59")
     page.locator("#site-field-interval_days").fill("2")
     page.locator("#site-editor-save").click()
     expect(page.locator("#site-editor-dialog")).not_to_be_visible()
-    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     import tomllib
     raw = page.request.get(base + "/config/current").json()
     assert tomllib.loads(raw)["checkiner"]["bibi"] == {"interval_days": 2, "time_range": "23:59", "bot_username": "NewCheckinBot"}
@@ -81,14 +81,14 @@ with sync_playwright() as p:
     page.locator("#site-field-interval_days").fill("")
     page.locator("#site-editor-save").click()
     expect(page.locator("#site-editor-dialog")).not_to_be_visible()
-    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     page.locator("#checkin-global").click()
     expect(page.locator("#site-editor-path")).to_have_text("checkiner")
     expect(page.locator("#site-field-retries")).to_be_visible()
     page.locator("#site-field-retries").fill("3")
     page.locator("#site-editor-save").click()
     expect(page.locator("#site-editor-dialog")).not_to_be_visible()
-    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     assert tomllib.loads(page.request.get(base + "/config/current").json())["checkiner"]["retries"] == 3
     assert page.request.get(base + "/checkins/status").json()["pid"] == site_pid
     # Polling must not recreate focused controls.
@@ -110,7 +110,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="查看 bibi 的历史").click()
     expect(page.locator("#history-dialog")).to_be_visible()
     page.locator("#history-filter").select_option("failed")
-    expect(page.locator("#history")).to_contain_text("暂无匹配记录")
+    expect(page.locator("#history")).to_contain_text("暂无符合条件的记录")
     page.locator("#history-close").click()
     # Return to zero sites to avoid contacting Telegram later.
     page.locator("#manage").click()
@@ -119,10 +119,10 @@ with sync_playwright() as p:
     page.locator("#catalog-save").click()
     expect(page.locator("#total")).to_have_text("0", timeout=60000)
     page.get_by_role("link", name="概览", exact=True).click()
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     # Add a dummy media account with a future schedule; confirm live application.
     media = page.locator(".module-card").filter(has=page.get_by_role("heading", name="Emby 保活", exact=True))
-    media.get_by_role("button", name="管理设置").click()
+    media.get_by_role("button", name="设置").click()
     page.locator("#add-media").click()
     page.locator("#media-name").fill("CI dummy")
     page.locator("#media-url").fill("https://example.org")
@@ -136,7 +136,7 @@ with sync_playwright() as p:
     assert saved.ok, f"Add media failed: HTTP {saved.status} {saved.text()}"
     expect(page.locator("#edit-dialog")).not_to_be_visible()
     expect(page.locator("#module-rows")).to_contain_text("CI dummy", timeout=60000)
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     state = page.request.get(base + "/modules/status").json()
     assert state["revision"] == saved.json()["revision"] and state["applied"]
     # Existing media site is editable without exposing its stored password.
@@ -153,11 +153,11 @@ with sync_playwright() as p:
     edited = tomllib.loads(raw)["emby"]["account"][0]
     assert edited["username"] == "ci-new-user" and edited["password"] == "ci-only-secret"
     assert edited["time"] == [120, 240]
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     assert page.request.get(base + "/modules/status").json()["pid"] == site_pid
     # Each Telegram service exposes a separate site catalog, even with the feature disabled.
     monitor = page.locator(".module-card").filter(has=page.get_by_role("heading", name="群组监控", exact=True))
-    monitor.get_by_role("button", name="管理设置").click()
+    monitor.get_by_role("button", name="设置").click()
     page.locator("#module-rows").get_by_role("button", name="站点配置").click()
     expect(page.locator("#service-sites-dialog")).to_be_visible()
     page.locator("#service-sites-all").check()
@@ -170,17 +170,17 @@ with sync_playwright() as p:
     raw = page.request.get(base + "/config/current").json()
     assert tomllib.loads(raw)["monitor"]["pornfans_answer"]["only_history"] is True
     page.locator("#service-sites-close").click()
-    media.get_by_role("button", name="管理设置").click()
+    media.get_by_role("button", name="设置").click()
     expect(page.locator("#module-rows")).to_contain_text("CI edited")
     # Restore discards only staged monitor changes, preserving applied media edits.
-    expect(page.locator("#status-title")).to_have_text("配置已保存，等待应用", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("已保存，待重启", timeout=60000)
     page.on("dialog", lambda dialog: dialog.accept())
     page.locator("#restore").click()
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     expect(page.locator("#module-rows")).to_contain_text("CI edited")
     page.locator("#module-rows").get_by_role("button", name="移除", exact=True).click()
     expect(page.locator("#module-rows")).not_to_contain_text("CI edited")
-    expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
+    expect(page.locator("#status-title")).to_have_text("配置已生效", timeout=60000)
     # Verify the unified shell and actual CodeMirror editor on the same running worker.
     state = page.request.get(base + "/modules/status").json()
     pid = state["pid"]
@@ -236,7 +236,7 @@ with sync_playwright() as p:
                 else:
                     assert page.locator(".topbar").bounding_box()["width"] >= width - 2, (path, width)
     page.goto(base + "/no-such-ui-page")
-    expect(page.get_by_role("heading", name="找不到该页面")).to_be_visible()
+    expect(page.get_by_role("heading", name="页面不存在")).to_be_visible()
     assert not external, external
     assert not errors, errors
     browser.close()
