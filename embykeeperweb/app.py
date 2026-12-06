@@ -263,6 +263,12 @@ def checkin_status():
             status["accounts"] = [{"id": account_id(a.phone), "name": a.get_phone_masked(a.phone),
                                    "enabled": bool(a.enabled and a.checkiner)}
                                   for a in cfg.telegram.account or []]
+            status["configured_sites"] = {}
+            for a in cfg.telegram.account or []:
+                settings = a.checkiner_config or cfg.checkiner
+                status["configured_sites"][account_id(a.phone)] = sorted(
+                    k for k, v in (settings.model_extra or {}).items() if isinstance(v, dict)
+                ) if settings else []
         except Exception:
             status["accounts"] = []
         status.setdefault("catalog", [])
@@ -660,8 +666,8 @@ def site_catalog():
         if "error" in resolved:
             # Keep explicit configured names editable even when adapter resolution fails.
             sites = [{"site": name, "name": name, "selected": None} for name in
-                     sorted(set(context["configured"]) | {n for n in context["names"] or []
-                         if not n.startswith(("+", "-")) and n not in ("all", "sgk")})]
+                     sorted(set(context["catalog"]) | set(context["configured"]) | {n.lstrip("+") for n in context["names"] or []
+                         if not n.startswith("-") and n not in ("all", "sgk")})]
             return scoped_response({"sites": sites, "configured": context["configured"], "warning": resolved["error"],
                                     "scope": context["scope"], "revision": revision(raw)})
         sites = {r["site"]: r for r in resolved["sites"]}

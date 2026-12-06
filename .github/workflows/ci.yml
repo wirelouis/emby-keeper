@@ -39,7 +39,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
-      - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config,console,login}.js; do node --check "$f"; done
+      - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,site-editor,config,console,login}.js; do node --check "$f"; done
       - name: Validate release scripts
         run: |
           bash -n scripts/ci-docker-smoke.sh

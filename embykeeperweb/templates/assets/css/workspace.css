@@ -47,3 +47,24 @@ h1,h2,h3,.btn,.nav-inner nav a{word-break:keep-all;text-wrap:balance}.muted,.hin
 }
 @media(max-width:360px){.app-page .workspace{padding-left:12px;padding-right:12px}.app-page .nav-inner{padding-left:12px;padding-right:12px}.app-page .nav-inner nav a{font-size:12px}.account-picker select{width:132px}.account-picker>span{font-size:11px}.module-list .module-card{padding:12px;gap:8px}.module-facts{flex-direction:column;align-items:flex-start;gap:3px}.task-actions{max-width:none}.dialog-head,.dialog-body,.dialog-foot{padding:12px}}
 @media(prefers-reduced-motion:reduce){.btn,.metric,.switch{transition:none!important}}
+
+/* Scoped site editor: one real configuration source for every service. */
+.site-editor-dialog{width:min(620px,calc(100% - 24px))}
+.site-editor-dialog .dialog-head .muted{overflow-wrap:anywhere;word-break:break-word}
+.site-editor-dialog .dialog-body{display:flex;flex-direction:column;gap:14px;min-width:0}
+.site-editor-dialog .section-note{margin:0;overflow-wrap:anywhere}
+.site-editor-dialog .form-stack:empty{display:none}
+.site-editor-dialog .site-toml{font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;min-height:180px;width:100%;resize:vertical;tab-size:2;white-space:pre;overflow:auto}
+.site-editor-dialog .template-details{margin:0;min-width:0}
+.site-editor-dialog .editor-error{color:var(--danger);font-size:13px;margin:0;overflow-wrap:anywhere}
+.site-editor-dialog .field{min-width:0}
+.site-filter{margin:0}
+.catalog-row{display:flex;align-items:center;gap:8px;min-width:0;padding:5px 10px;border-bottom:1px solid var(--line)}
+.catalog-row:last-child{border-bottom:0}
+.catalog-row>.catalog-item{flex:1;border:0;padding:8px 2px;min-width:0}
+.catalog-row>.catalog-item span,.site-list-info{min-width:0;overflow-wrap:anywhere}
+.catalog-row>.btn{flex:none;white-space:nowrap}
+.site-list-info{display:flex;flex:1;flex-direction:column;padding:6px 0;gap:2px;font-size:13px}
+.site-list-info>span{font-size:12px}
+@media(min-width:761px){.task-table-heading,.task-row{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(100px,.75fr) 216px;gap:10px}.task-row .task-actions{gap:5px}.task-row .task-actions .btn{padding:5px 9px}}
+@media(max-width:760px){.task-row .task-actions{flex-wrap:wrap;gap:6px}.site-editor-dialog .dialog-foot{flex-wrap:wrap;gap:10px}.site-editor-dialog .dialog-foot>.actions{margin-left:auto}}

@@ -13,7 +13,7 @@ except ImportError:
     import tomli as tomllib
 
 from .runtime import account_id
-from .schema import Config
+from .schema import Config, CheckinerConfig, RegistrarConfig
 from .web_runtime import validate_interval, validate_time_range
 
 TELEGRAM_MODULES = ("checkiner", "monitor", "messager", "registrar")
@@ -116,9 +116,7 @@ def site_name_valid(module, name, existing=False):
     if name in ("all", "sgk") or name.startswith("_"):
         return False
     # Module-wide keys must never be replaced by a site editor.
-    if name in getattr({"checkiner": Config.model_fields["checkiner"].default,
-                        "registrar": Config.model_fields["registrar"].default}.get(module),
-                       "model_fields", {}):
+    if name in getattr({"checkiner": CheckinerConfig, "registrar": RegistrarConfig}.get(module), "model_fields", {}):
         return False
     if existing:
         return True
@@ -126,6 +124,21 @@ def site_name_valid(module, name, existing=False):
     match = re.fullmatch(r"templ_(\w+)<@?\w+>", name)
     filename = "_templ_" + match.group(1).lower() if match else name.lower()
     return (folder / (filename + ".py")).is_file()
+
+
+def site_specs(module, site):
+    specs = list(FIELDS[module])
+    # Only expose documented controls for adapters that actually consume them.
+    if module == "monitor":
+        if site in {"bgk", "embyhub", "future", "infinity_fly", "judog", "misty", "polo", "viper"}:
+            specs.append(("unique_name", "注册用户名", "text", ""))
+        if site == "pornfans_answer":
+            specs.append(("only_history", "仅使用历史答案", "bool", "使用原有默认设置"))
+        if site in {"pornfans_answer", "pornfans_dragon_rain"}:
+            specs.append(("possibility", "执行概率（0～1）", "toml", "例如 0.7"))
+    if module in ("monitor", "messager") and site.startswith("templ_"):
+        specs.extend([("name", "显示名称", "text", ""), ("chat_name", "群组名称或 ID", "toml", '例如 "group_name"')])
+    return specs
 
 
 def select_target(doc, cfg, body, create=False):
@@ -165,7 +178,7 @@ def select_target(doc, cfg, body, create=False):
         defaults = {}
         if module == "checkiner" and settings:
             defaults = {"time_range": settings.time_range, "interval_days": settings.interval_days}
-        return target, f'{label}."{site}"', scope, FIELDS[module], defaults
+        return target, f'{label}."{site}"', scope, site_specs(module, site), defaults
 
     if module in MEDIA_MODULES:
         index = body.get("index")
@@ -265,6 +278,10 @@ def validate_target(module, values, changed, cfg):
         validate_interval(str(values["interval_days"]))
     if "time_range" in changed and "time_range" in values:
         validate_time_range(values["time_range"])
+    if "possibility" in changed and "possibility" in values:
+        value = values["possibility"]
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            raise ValueError("概率须在 0 到 1 之间")
     if module == "registrar":
         for key in ("timeout", "retries", "interval_minutes"):
             if key in changed and key in values:
@@ -371,5 +388,8 @@ def catalog_context(raw, body):
     settings = (account.checkiner_config or cfg.checkiner) if module == "checkiner" else getattr(cfg, module)
     configured = sorted(name for name, value in (settings.model_extra or {}).items()
                         if isinstance(value, dict) and site_name_valid(module, name, existing=True)) if settings else []
+    folder = Path(__file__).parent / "telegram" / module
+    catalog = sorted(p.stem for p in folder.glob("*.py") if not p.stem.startswith(("_", "test")))
     return {"module": module, "names": effective_sites(cfg, module, body.get("account")),
-            "configured": configured, "scope": "account" if module == "checkiner" and account.checkiner_config is not None else "shared"}
+            "configured": configured, "catalog": catalog,
+            "scope": "account" if module == "checkiner" and account.checkiner_config is not None else "shared"}

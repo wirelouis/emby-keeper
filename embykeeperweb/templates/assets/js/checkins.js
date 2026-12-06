@@ -12,6 +12,18 @@ const today=()=> (state.at||"").slice(0,10);
 const last=r=>(r?.history||[]).slice(-1)[0];
 const rows=()=> (state.sites||[]).filter(r=>r.account===$("account").value);
 const canEdit=()=> !!(state.applied&&$("account").value&&!busy&&!pending);
+const canConfigure=()=>!!(state.available&&state.desired&&$("account").value&&!busy&&!pending);
+function editSite(site,name,account=$("account").value){
+  if(!canConfigure())return;
+  SiteEditor.open({module:"checkiner",account,site,revision:state.desired},name,(result,target)=>{
+    if(result.changed){
+      undo=null;
+      pending={account:target.account,before:target.revision,revision:result.revision,changes:[],at:Date.now(),siteEdit:true};
+      $("notice").textContent="站点参数已写入配置，等待运行进程确认…";
+      render();refresh();
+    }
+  });
+}
 const say=(message,bad=false)=>{$("notice").textContent=message;toast(message,bad);};
 function category(r){
   if(r.running||r.retry_at)return "pending";
@@ -54,8 +66,9 @@ function makeRow(r){
   const historyBtn=button("历史",()=>openHistory(entry.row),"btn small");
   const toggle=button("",()=>change([{site:entry.row.site,enabled:false}]),"switch");
   toggle.setAttribute("role","switch");toggle.setAttribute("aria-checked","true");
-  actions.append(runBtn,historyBtn,toggle);node.append(name,st,next,actions);
-  const entry={node,title,code,stLabel,stTime,nextTime,runBtn,historyBtn,toggle,row:r};
+  const editBtn=button("编辑",()=>editSite(entry.row.site,entry.row.name||entry.row.site,entry.row.account),"btn small");
+  actions.append(runBtn,historyBtn,editBtn,toggle);node.append(name,st,next,actions);
+  const entry={node,title,code,stLabel,stTime,nextTime,runBtn,historyBtn,editBtn,toggle,row:r};
   return entry;
 }
 function updateRow(entry,r){
@@ -74,6 +87,7 @@ function updateRow(entry,r){
   entry.runBtn.textContent=failure(l)?"重试":"签到";
   entry.runBtn.setAttribute("aria-label","立即签到 "+r.site);
   entry.historyBtn.setAttribute("aria-label","查看 "+r.site+" 的历史");
+  entry.editBtn.setAttribute("aria-label","编辑 "+r.site);entry.editBtn.disabled=!canConfigure();
   entry.toggle.disabled=!canEdit();entry.toggle.setAttribute("aria-label","停用 "+r.site);
 }
 function render(){
@@ -102,7 +116,7 @@ function render(){
 }
 function catalogNames(){
   const active=new Map(rows().map(r=>[r.site,r.name||r.site]));
-  const names=new Set([...(state.catalog||[]),...active.keys(),...(catalogDraft||[])]);
+  const names=new Set([...(state.catalog||[]),...(state.configured_sites?.[catalogAccount]||[]),...active.keys(),...(catalogDraft||[])]);
   return [...names].sort((a,b)=>a.localeCompare(b)).map(site=>({site,name:active.get(site)||site}));
 }
 function visibleCatalog(){
@@ -122,8 +136,14 @@ function drawCatalog(){
   for(const r of items){
     const label=el("label","catalog-item"),c=el("input");c.type="checkbox";c.checked=catalogDraft.has(r.site);c.dataset.site=r.site;
     const t=el("span","",r.name===r.site?r.site:r.name+" · "+r.site);
-    label.append(c,t);c.addEventListener("change",()=>{if(c.checked)catalogDraft.add(r.site);else catalogDraft.delete(r.site);catalogCount();if(catalogOnly&&!c.checked)label.remove();});
-    list.append(label);
+    const item=el("div","catalog-row");
+    const configure=button("编辑",()=>{
+      if(draftChanges().length){toast("请先应用或取消待保存的站点选择",true);return;}
+      const account=catalogAccount;closeDialog($("catalog-dialog"));editSite(r.site,r.name,account);
+    },"btn small");
+    configure.setAttribute("aria-label","编辑 "+r.site);
+    label.append(c,t);c.addEventListener("change",()=>{if(c.checked)catalogDraft.add(r.site);else catalogDraft.delete(r.site);catalogCount();if(catalogOnly&&!c.checked)item.remove();});
+    item.append(label,configure);list.append(item);
   }
   if(!items.length)list.append(el("p","empty","没有匹配的站点"));
   catalogCount();
@@ -186,7 +206,7 @@ async function refresh(){
     state=await api("/checkins/status");
     if(pending){
       if(state.desired===pending.revision&&state.applied){
-        undo=pending.isUndo?null:{account:pending.account,revision:pending.revision,changes:pending.changes.map(x=>({site:x.site,enabled:!x.enabled}))};
+        undo=pending.isUndo||pending.siteEdit?null:{account:pending.account,revision:pending.revision,changes:pending.changes.map(x=>({site:x.site,enabled:!x.enabled}))};
         pending=null;say("签到配置已生效");
       }else if(state.desired===pending.revision&&state.requested===pending.revision&&state.error){
         say("未生效："+state.error,true);pending=null;
