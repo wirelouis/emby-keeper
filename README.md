@@ -11,6 +11,32 @@
 
 ---
 
+## Wirelouis 自部署增强版
+
+本分支保留上游签到器，增加本地 Docker Web 签到管理、配置热更新和运行状态确认。
+
+```yaml
+services:
+  embykeeper:
+    image: ghcr.io/wirelouis/emby-keeper:latest
+    container_name: embykeeper
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      EK_WEBPASS: "请替换为强密码"
+    volumes:
+      - ./app:/app
+    ports:
+      - "127.0.0.1:1818:1818"
+```
+
+使用 SSH 隧道或 HTTPS 反向代理访问 1818；如需直接远程访问，请自行限制访问来源。
+升级前备份 `./app`，保留原有 `config.toml`、`cache.json` 和登录会话。已有非空配置文件优先于 EK_CONFIG；首次启动会将 EK_CONFIG 导入空配置文件。MongoDB / 云部署仍使用原有配置流程。
+
+Web 控制台点击「签到管理」：选择账号、搜索并启用站点、移除站点、单独签到、查看计划和最近 30 次结果。站点增减仅修改该账号的签到列表，首次修改会将继承的默认站点解析为显式列表。高级 TOML 配置仍可编辑。保存不等于生效，只有运行进程确认同一配置版本后才显示已生效。修改账号登录凭据或非签到模块配置时仍建议重启并检查控制台。不要将配置、会话或 .ek-runtime 提交到 Git。
+
+镜像更新：`docker compose pull && docker compose up -d`。开发分支镜像不作为稳定版本发布。
+
 ## 功能
 
 Embykeeper 是一个 Emby 影视服务器签到保号的自动执行工具, 它主要提供两大核心功能:

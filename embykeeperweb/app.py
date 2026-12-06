@@ -147,7 +147,11 @@ def config_current():
     if not is_authenticated():
         return "Not authenticated", 401
     if app.config.get("local_config") and app.config["local_config"].is_file():
-        return jsonify(app.config["local_config"].read_text(encoding="utf-8")), 200
+        raw = app.config["local_config"].read_bytes()
+        response = jsonify(raw.decode("utf-8"))
+        response.headers["X-Config-Revision"] = revision(raw)
+        response.headers["Cache-Control"] = "no-store"
+        return response, 200
     if not app.config["mongodb"]:
         data = app.config["config"]
     else:
@@ -177,7 +181,8 @@ def config_example():
 def config_save():
     if not is_authenticated():
         return "Not authenticated", 401
-    data = request.get_json().get("config")
+    body = request.get_json(silent=True) or {}
+    data = body.get("config")
     # Parse with tomllib to get clean dict without comments
     try:
         clean_dict = tomllib.loads(data)
@@ -185,7 +190,11 @@ def config_save():
     except (TypeError, ValueError):
         return jsonify({"error": "配置格式或字段无效"}), 400
     if app.config.get("local_config"):
-        atomic_write(app.config["local_config"], data.encode("utf-8"))
+        with app.config["lock"]:
+            local = app.config["local_config"]
+            if body.get("revision") != revision(local.read_bytes()):
+                return jsonify({"error": "配置已变化，请重新加载后保存"}), 409
+            atomic_write(local, data.encode("utf-8"))
         return jsonify({"revision": revision(data.encode("utf-8")), "saved": True}), 200
     # Use tomlkit to convert back to TOML string
     clean_data = tomlkit.dumps(clean_dict)
@@ -210,7 +219,10 @@ def local_status():
     if not local:
         return {"available": False, "error": "签到面板目前仅支持本地 Docker 配置"}
     status = read_json(app.config["runtime_dir"] / "status.json", {}) or {}
-    current = revision(local.read_bytes())
+    try:
+        current = revision(local.read_bytes())
+    except OSError:
+        return {"available": True, "online": False, "applied": False, "error": "配置文件暂不可读"}
     try:
         fresh = (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
     except (KeyError, ValueError, TypeError):
@@ -235,7 +247,9 @@ def checkin_status():
             status["catalog"] = sorted(get_names("checkiner", allow_ignore=True))
         except Exception:
             status["accounts"] = []
-    return jsonify(status)
+    response = jsonify(status)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @bp.route("/checkins/change", methods=["POST"])
@@ -250,7 +264,12 @@ def checkin_change():
         return jsonify({"error": "站点名称无效"}), 400
     from embykeeper.telegram.dynamic import get_cls, get_names
     try:
-        get_cls("checkiner", [site], strict=True)
+        if site in ("all", "sgk"):
+            return jsonify({"error": "请选择单个站点"}), 400
+        classes = get_cls("checkiner", [site], strict=True)
+        if not classes:
+            return jsonify({"error": "无法加载该站点"}), 400
+        site = getattr(classes[0], "templ_name", None) or classes[0].__module__.rsplit(".", 1)[-1]
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
@@ -300,7 +319,8 @@ def checkin_run():
         return jsonify({"error": "站点未启用或正在执行"}), 409
     cid = "command-" + uuid.uuid4().hex
     write_json(app.config["runtime_dir"] / (cid + ".json"),
-               {k: row[k] for k in ("account", "site", "variant")})
+               {**{k: row[k] for k in ("account", "site", "variant")},
+                "pid": status["pid"], "revision": status["revision"], "at": datetime.now().isoformat()})
     return jsonify({"command": cid}), 202
 
 
@@ -418,6 +438,7 @@ def start_proc(instant=False):
         },
         preexec_fn=os.setsid,
     )
+    os.close(slave_fd)
     socketio.start_background_task(target=disconnect_on_proc_exit, proc=p)
     atexit.register(exit_handler)
     app.config["fd"] = master_fd
@@ -514,7 +535,7 @@ def run(
         ek_config.set(Config())
         ek_config.mongodb = app.config["mongodb"]
     if not wait:
-        start_proc(instant=True)
+        start_proc(instant=not bool(app.config.get("local_config")))
     logger.info(f"Embykeeper webserver started at {host}:{port} with prefix {prefix or '/'}")
     socketio.run(app, port=port, host=host, debug=debug)
 

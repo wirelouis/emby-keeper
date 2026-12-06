@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-prefix="{{ prefix }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>签到管理 · Embykeeper</title>
+<link rel="stylesheet" href="{{ prefix }}/assets/bootstrap/css/bootstrap.min.css">
+<style>
+body{background:#f6f7f9;color:#20252b;font-family:system-ui,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:24px 16px 48px}
+nav{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:28px}
+nav strong{margin-right:auto;font-size:19px}
+.panel{background:white;border:1px solid #e0e3e7;border-radius:12px;padding:20px;margin-bottom:16px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.metric{padding:14px;background:#f6f7f9;border-radius:8px}
+.metric strong{display:block;font-size:26px}
+td{vertical-align:middle!important}.muted{color:#69737e;font-size:13px}
+#notice{min-height:24px;overflow-wrap:anywhere}
+@media(max-width:600px){.panel{padding:12px}.metrics{gap:6px}.metric{padding:8px}th,td{font-size:13px}}
+</style></head>
+<body><main>
+<nav><strong>Embykeeper / 签到管理</strong><a href="{{ prefix }}/console">控制台</a><a href="{{ prefix }}/config">高级配置</a></nav>
+<section class="panel" aria-live="polite">
+<h1 class="h4 mb-2">签到计划</h1><p id="sync" class="mb-1">正在连接运行进程…</p><p id="revision" class="muted mb-3"></p>
+<div class="metrics"><div class="metric">已启用<strong id="total">—</strong></div><div class="metric">今日成功 / 已签到<strong id="success">—</strong></div><div class="metric">今日失败<strong id="failed">—</strong></div></div>
+</section>
+<section class="panel">
+<div class="row g-2 align-items-end">
+<div class="col-md-4"><label for="account" class="form-label">Telegram 账号</label><select class="form-select" id="account"></select></div>
+<div class="col-md-5"><label for="site" class="form-label">添加签到站点</label><input id="site" list="catalog" class="form-control" placeholder="搜索站点或输入模板名"><datalist id="catalog"></datalist></div>
+<div class="col-md-3"><button id="add" class="btn btn-primary w-100" disabled>启用站点</button></div>
+</div>
+<p id="notice" class="mt-2 mb-0" role="status"></p>
+<hr><input id="search" class="form-control mb-3" placeholder="筛选已启用站点" aria-label="筛选已启用站点">
+<div class="table-responsive"><table class="table"><thead><tr><th>站点</th><th>状态 / 最近执行</th><th>下次计划</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="muted mb-0">移除站点将取消其后续任务。首次登录请使用控制台。历史仅记录升级后的运行结果。</p>
+</section>
+<section class="panel" id="history-panel" hidden><h2 class="h5" id="history-title">签到历史</h2><div class="table-responsive"><table class="table"><thead><tr><th>时间</th><th>结果</th><th>原因</th></tr></thead><tbody id="history"></tbody></table></div></section>
+</main><script src="{{ prefix }}/assets/js/checkins.js"></script></body></html>
