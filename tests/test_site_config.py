@@ -162,7 +162,7 @@ def test_notifier_and_legacy_media_edit():
     assert parse(new)["subsonic"][0]["version"] == "2"
     assert parse(new)["subsonic"][0]["ua"] == "new"
 
-@pytest.mark.parametrize("request", [
+@pytest.mark.parametrize("payload", [
     {"module": "checkiner", "account": ACCOUNT, "site": "timeout", "updates": {"time_range": "12:00"}},
     {"module": "checkiner", "account": ACCOUNT, "site": "missing_site_99999", "updates": {"time_range": "12:00"}},
     target("checkiner", "bibi", account="wrong", updates={"time_range": "12:00"}),
@@ -178,9 +178,9 @@ def test_notifier_and_legacy_media_edit():
     target("emby", index=0, updates={"api_hash": "wrong"}),
     target("emby", index=0, updates={"time": "[2, 1]"}),
 ])
-def test_invalid_scoped_edits_are_rejected(request):
+def test_invalid_scoped_edits_are_rejected(payload):
     with pytest.raises((TypeError, ValueError)):
-        apply_editor(BASE, request)
+        apply_editor(BASE, payload)
 
 def test_catalog_context_and_real_resolver():
     context = catalog_context(BASE, target("monitor"))
