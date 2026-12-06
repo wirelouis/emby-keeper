@@ -100,7 +100,7 @@ function drawRows(){
   const sig=JSON.stringify([selected,data,state.desired,busy,!!restartInstance,state.available]);
   if(sig===rowsSig)return;rowsSig=sig;
   $("module-title").textContent=m.name;$("module-description").textContent=m.desc;
-  $("module-note").textContent=["emby","notifier"].includes(selected)?"保存后自动应用，无需重启服务。":"此服务的设置保存后需重启服务。";
+  $("module-note").textContent=["emby","notifier"].includes(selected)?"保存后自动生效，无需重启。":"保存后需重启服务。";
    const media=["emby","subsonic"].includes(selected);
   $("add-media").hidden=!media;$("add-media").disabled=!settingsReady();
   const container=$("module-rows");container.replaceChildren();
@@ -116,7 +116,7 @@ function drawRows(){
     let desc=enabled?"已启用":"已停用";
     if(!media&&!r.enabled)desc+=" · Telegram 账号已停用";
     if(media){const interval=r.interval_days||r.default_interval_days;desc+=" · "+(interval?interval+" 天":"默认间隔")+" · "+(r.time_range||r.default_time_range||"默认时间");}
-    else desc+=" · "+(feature?.sites?.length?feature.sites.join(", "):feature?.inherited?.length?"继承："+feature.inherited.join(", "):"使用默认站点");
+    else desc+=" · "+(feature?.sites?.length?feature.sites.join(", "):feature?.inherited?.length?"默认站点："+feature.inherited.join(", "):"使用默认站点");
     left.append(el("h3","",r.name),el("p","muted",desc));
     const b=button(media?"编辑":"账号设置",()=>media?configureSite(selected,r):openEditor(selected,r),"btn small");b.disabled=!settingsReady();actions.append(b);
     if(!media){
@@ -158,7 +158,7 @@ function openEditor(module,r,adding=false){
     const grid=el("div","form-two");
     grid.append(field("保活间隔（天）","edit-interval",r?.interval_days||"",r?.default_interval_days||"留空使用默认设置").wrap,
       field("保活时间","edit-time",r?.time_range||"",r?.default_time_range||"留空使用默认设置").wrap);
-    fields.append(grid);$("edit-hint").textContent+=" 间隔可填 1 或 <7,12>；时间可填 12:00 或 <11:00,23:00>。添加后可编辑其他参数。";
+    fields.append(grid);$("edit-hint").textContent+=" 间隔可填 1 或 <7,12>；时间可填 12:00 或 <11:00,23:00>。添加后可修改其他参数。";
   }else if(module==="notifier"){
     fields.append(selector("通知方式","notify-method",[["telegram","Telegram"],["apprise","Apprise"]],r.method||"telegram"));
     const accountOptions=[["","保持现有配置"],...(state.settings.telegram||[]).map((a,i)=>[String(i+1),a.name])];
@@ -209,7 +209,7 @@ async function refresh(){
       if(state.applied){restartInstance=null;toast("服务已重启，配置已生效");}
       else if(state.error&&!state.restart_required){restartInstance=null;toast(state.error,true);}
     }
-    if(restartInstance&&((!state.process_running&&!state.online)||Date.now()-restartAt>60000)){restartInstance=null;toast("未确认重启成功，请查看运行日志",true);}
+    if(restartInstance&&((!state.process_running&&!state.online)||Date.now()-restartAt>60000)){restartInstance=null;toast("重启超时，请查看运行日志",true);}
     if(awaitRevision&&state.desired===awaitRevision&&(state.restart_required||state.applied||state.error)){
       awaitRevision=null;if(state.applied)toast("配置已生效");
     }
@@ -226,6 +226,6 @@ $("close-module").onclick=()=>{
   $("module-grid").querySelector('button[data-module="'+previous+'"]')?.focus({preventScroll:true});
 };
 $("restore").onclick=async()=>{if(busy||!confirm("恢复上次生效的配置？未生效的修改将丢失。"))return;busy=true;draw();try{const r=await api("/config/restore",{revision:state.desired});awaitRevision=r.revision;toast("已恢复配置，正在生效");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
-$("restart").onclick=async()=>{if(busy||!confirm("重启服务会中断正在执行的任务，确定重启？"))return;busy=true;draw();try{const r=await api("/modules/restart",{revision:state.desired,confirmed:true});restartInstance=r.instance;restartAt=Date.now();toast("重启请求已执行，正在应用配置");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
+$("restart").onclick=async()=>{if(busy||!confirm("重启服务会中断正在执行的任务，确定重启？"))return;busy=true;draw();try{const r=await api("/modules/restart",{revision:state.desired,confirmed:true});restartInstance=r.instance;restartAt=Date.now();toast("正在重启服务…");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
 poll(refresh);
 })();
