@@ -63,7 +63,7 @@
       $("site-extra-details").hidden=false;
       $("site-extra-details").open=!view.fields.length;
       $("site-editor-hint").hidden=false;
-      $("site-editor-hint").textContent=target.module==="checkiner"?"保存后自动同步签到配置；运行进程会确认是否生效。留空的时间或间隔继承当前配置范围的默认值。":"保存后按概览页提示重启运行进程。留空的非必填字段将使用原有默认设置。";
+      $("site-editor-hint").textContent=target.module==="checkiner"?"保存后自动同步签到配置；运行进程会确认是否生效。留空的时间或间隔继承当前配置范围的默认值。":["emby","notifier"].includes(target.module)?"保存后自动应用，无需重启；运行进程会确认是否生效。留空的非必填字段使用原有默认设置。":"保存后按概览页提示重启运行进程。留空的非必填字段将使用原有默认设置。";
       updateSave();
     }catch(e){
       if(active?.id===id){$("site-editor-message").textContent="读取失败";setError(e.message);}
