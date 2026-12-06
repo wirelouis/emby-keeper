@@ -16,6 +16,9 @@ import termios
 import threading
 import time
 import signal
+from pathlib import Path
+import uuid
+from datetime import datetime
 
 import tomlkit
 import typer
@@ -34,6 +37,7 @@ except ImportError:
 from embykeeper.config import config as ek_config
 from embykeeper.cache import cache as ek_cache
 from embykeeper.schema import Config
+from embykeeper.runtime import atomic_write, read_json, write_json, revision, account_id
 
 from . import __version__
 
@@ -96,7 +100,7 @@ def index():
 
 
 def is_authenticated():
-    webpass = app.config.get("webpass", None)
+    webpass = os.environ.get("EK_WEBPASS")
     if (not webpass) or current_user.is_authenticated:
         return True
     else:
@@ -142,6 +146,8 @@ def config():
 def config_current():
     if not is_authenticated():
         return "Not authenticated", 401
+    if app.config.get("local_config") and app.config["local_config"].is_file():
+        return jsonify(app.config["local_config"].read_text(encoding="utf-8")), 200
     if not app.config["mongodb"]:
         data = app.config["config"]
     else:
@@ -173,7 +179,14 @@ def config_save():
         return "Not authenticated", 401
     data = request.get_json().get("config")
     # Parse with tomllib to get clean dict without comments
-    clean_dict = tomllib.loads(data)
+    try:
+        clean_dict = tomllib.loads(data)
+        Config.model_validate(clean_dict)
+    except (TypeError, ValueError):
+        return jsonify({"error": "配置格式或字段无效"}), 400
+    if app.config.get("local_config"):
+        atomic_write(app.config["local_config"], data.encode("utf-8"))
+        return jsonify({"revision": revision(data.encode("utf-8")), "saved": True}), 200
     # Use tomlkit to convert back to TOML string
     clean_data = tomlkit.dumps(clean_dict)
     encoded_data = base64.b64encode(clean_data.encode()).decode()
@@ -183,6 +196,112 @@ def config_save():
     else:
         ek_cache.set("config", encoded_data)
         return "", 200
+
+
+@bp.route("/checkins", methods=["GET"])
+@login_required
+def checkins():
+    return render_template("checkins.html", prefix=app.config["BASE_PREFIX"])
+
+
+def local_status():
+    local = app.config.get("local_config")
+    proc = app.config.get("proc")
+    if not local:
+        return {"available": False, "error": "签到面板目前仅支持本地 Docker 配置"}
+    status = read_json(app.config["runtime_dir"] / "status.json", {}) or {}
+    current = revision(local.read_bytes())
+    try:
+        fresh = (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
+    except (KeyError, ValueError, TypeError):
+        fresh = False
+    online = bool(proc and proc.poll() is None and status.get("pid") == proc.pid and fresh)
+    return {**status, "available": True, "online": online, "desired": current,
+            "applied": online and status.get("revision") == current and not status.get("error")}
+
+
+@bp.route("/checkins/status")
+@login_required
+def checkin_status():
+    from embykeeper.telegram.dynamic import get_names
+
+    status = local_status()
+    if status.get("available"):
+        try:
+            cfg = Config.model_validate(tomllib.loads(app.config["local_config"].read_text(encoding="utf-8")))
+            status["accounts"] = [{"id": account_id(a.phone), "name": a.get_phone_masked(a.phone),
+                                   "enabled": bool(a.enabled and a.checkiner)}
+                                  for a in cfg.telegram.account or []]
+            status["catalog"] = sorted(get_names("checkiner", allow_ignore=True))
+        except Exception:
+            status["accounts"] = []
+    return jsonify(status)
+
+
+@bp.route("/checkins/change", methods=["POST"])
+@login_required
+def checkin_change():
+    local = app.config.get("local_config")
+    if not local:
+        return jsonify({"error": "当前部署方式不支持"}), 409
+    body = request.get_json(silent=True) or {}
+    site = body.get("site")
+    if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site):
+        return jsonify({"error": "站点名称无效"}), 400
+    from embykeeper.telegram.dynamic import get_cls, get_names
+    try:
+        get_cls("checkiner", [site], strict=True)
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+            doc = tomlkit.parse(raw.decode("utf-8"))
+            cfg = Config.model_validate(tomllib.loads(raw.decode("utf-8")))
+            for i, a in enumerate(cfg.telegram.account or []):
+                if account_id(a.phone) != body.get("account"):
+                    continue
+                if not a.enabled or not a.checkiner:
+                    return jsonify({"error": "请先启用账号签到功能"}), 409
+                names = a.site.checkiner if a.site and a.site.checkiner is not None else (
+                    cfg.site.checkiner if cfg.site else None)
+                classes = get_cls("checkiner", names, strict=True)
+                selected = sorted({getattr(c, "templ_name", None) or c.__module__.rsplit(".", 1)[-1]
+                                   for c in classes})
+                if body.get("enabled") is True:
+                    if site not in selected:
+                        selected.append(site)
+                elif body.get("enabled") is False:
+                    selected = [x for x in selected if x != site]
+                else:
+                    return jsonify({"error": "启用状态无效"}), 400
+                account = doc["telegram"]["account"][i]
+                if "site" not in account:
+                    account["site"] = tomlkit.inline_table()
+                account["site"]["checkiner"] = selected
+                data = tomlkit.dumps(doc).encode("utf-8")
+                Config.model_validate(tomllib.loads(data.decode("utf-8")))
+                atomic_write(local, data)
+                return jsonify({"saved": True, "revision": revision(data)})
+            return jsonify({"error": "账号不存在"}), 404
+    except Exception:
+        return jsonify({"error": "站点配置无法校验或写入，请检查控制台"}), 400
+
+
+@bp.route("/checkins/run", methods=["POST"])
+@login_required
+def checkin_run():
+    body = request.get_json(silent=True) or {}
+    status = local_status()
+    if not status.get("applied"):
+        return jsonify({"error": "运行进程未确认当前配置"}), 409
+    row = next((r for r in status["sites"] if all(r.get(k) == body.get(k)
+                for k in ("account", "site", "variant"))), None)
+    if not row or row["running"]:
+        return jsonify({"error": "站点未启用或正在执行"}), 409
+    cid = "command-" + uuid.uuid4().hex
+    write_json(app.config["runtime_dir"] / (cid + ".json"),
+               {k: row[k] for k in ("account", "site", "variant")})
+    return jsonify({"command": cid}), 202
 
 
 @bp.route("/healthz")
@@ -281,6 +400,10 @@ def start_proc(instant=False):
     args = ["embykeeper", *app.config["args"]]
     if instant:
         args.append("--instant")
+    local = app.config.get("local_config")
+    if local and local.is_file():
+        args = [a for a in args if a not in ("--public", "-P")]
+        args.append(str(local))
     p = Popen(
         args,
         stdin=slave_fd,
@@ -288,7 +411,8 @@ def start_proc(instant=False):
         stderr=slave_fd,
         env={
             **os.environ,
-            "EK_CONFIG": app.config["config"],
+            "EK_CONFIG": "" if local and local.is_file() else app.config["config"],
+            "EK_RUNTIME_DIR": str(app.config["runtime_dir"]) if local and local.is_file() else "",
             "EK_MONGODB": app.config["mongodb"],
             "TZ": "Asia/Shanghai",
         },
@@ -375,6 +499,17 @@ def run(
     app.register_blueprint(bp, url_prefix=app.config["BASE_PREFIX"])
     app.config["config"] = os.environ.get("EK_CONFIG", "")
     app.config["mongodb"] = os.environ.get("EK_MONGODB", "")
+    if os.environ.get("EK_IN_DOCKER") and not app.config["mongodb"]:
+        local = Path("/app/config.toml")
+        app.config["local_config"] = local
+        app.config["runtime_dir"] = Path("/app/.ek-runtime")
+        if not local.is_file() or not local.stat().st_size:
+            if app.config["config"]:
+                raw = base64.b64decode(app.config["config"])
+                Config.model_validate(tomllib.loads(raw.decode("utf-8")))
+                atomic_write(local, raw)
+            else:
+                atomic_write(local, b"[telegram]\naccount = []\n")
     if app.config["mongodb"]:
         ek_config.set(Config())
         ek_config.mongodb = app.config["mongodb"]
