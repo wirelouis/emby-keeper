@@ -194,3 +194,61 @@ def test_catalog_context_and_real_resolver():
     assert result.returncode == 0
     data = json.loads(result.stdout)
     assert any(s["site"] == "pornfans_answer" and s["selected"] for s in data["sites"])
+
+
+def test_global_checkin_settings_preserve_sites_and_accounts():
+    request = {"module": "checkiner_global"}
+    view = editor_view(BASE, request)
+    assert view["allow_extra"] is False
+    assert len(view["fields"]) == 6 and view["extra"] == ""
+    assert field(view, "interval_days")["value"] == "1"
+    updated = apply_editor(BASE, {**request, "updates": {
+        "time_range": "<12:00,13:00>", "interval_days": "2",
+        "retries": "0", "timeout": "180", "concurrency": "2", "random_start": "5",
+    }})
+    before, after = parse(BASE), parse(updated)
+    assert after["checkiner"]["retries"] == 0
+    assert after["checkiner"]["time_range"] == "<12:00,13:00>"
+    assert after["checkiner"]["interval_days"] == 2
+    assert after["checkiner"]["bibi"] == before["checkiner"]["bibi"]
+    assert after["checkiner"]["cc"] == before["checkiner"]["cc"]
+    assert after["telegram"] == before["telegram"]
+    assert "# keep site comment" in updated
+    validate_hot_change(Config.model_validate(before), Config.model_validate(after))
+    cleared = apply_editor(updated, {**request, "updates": {"retries": "", "time_range": ""}})
+    assert Config.model_validate(parse(cleared)).checkiner.retries == 4
+
+
+def test_global_settings_legacy_alias_priority():
+    raw = 'time = "08:00"\nretries = 2\n' + BASE
+    view = editor_view(raw, {"module": "checkiner_global"})
+    assert field(view, "time_range")["value"] == "08:00"
+    updated = apply_editor(raw, {"module": "checkiner_global",
+                                 "updates": {"time_range": "09:00", "retries": "0"}})
+    values = parse(updated)
+    assert "time" not in values and "retries" not in values
+    assert Config.model_validate(values).checkiner.time_range == "09:00"
+    assert Config.model_validate(values).checkiner.retries == 0
+
+
+@pytest.mark.parametrize("updates", [
+    {"timeout": "0"}, {"concurrency": "0"}, {"random_start": "-1"},
+    {"retries": "-1"}, {"interval_days": "0"}, {"time_range": "bad"},
+    {"bibi": "not allowed"},
+])
+def test_global_checkin_rejects_invalid_values(updates):
+    with pytest.raises(ValueError):
+        apply_editor(BASE, {"module": "checkiner_global", "updates": updates})
+
+
+@pytest.mark.parametrize("site", ["bibi", "templ_a<OldBot>"])
+def test_bot_username_roundtrip(site):
+    request = target("checkiner", site)
+    assert field(editor_view(BASE, request), "bot_username")["kind"] == "bot"
+    updated = apply_editor(BASE, {**request, "updates": {"bot_username": "@NewCheckinBot"}})
+    assert parse(updated)["checkiner"][site]["bot_username"] == "NewCheckinBot"
+    assert field(editor_view(updated, request), "bot_username")["value"] == "NewCheckinBot"
+    cleared = apply_editor(updated, {**request, "updates": {"bot_username": ""}})
+    assert "bot_username" not in parse(cleared)["checkiner"][site]
+    with pytest.raises(ValueError):
+        apply_editor(BASE, {**request, "updates": {"bot_username": "bad bot name"}})
