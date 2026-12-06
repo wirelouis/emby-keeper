@@ -58,5 +58,8 @@ class TelegramStream(io.TextIOWrapper):
             self.queue.put_nowait(message)
 
     async def join(self):
-        await self.queue.join()
-        self.watch.cancel()
+        try:
+            await self.queue.join()
+        finally:
+            self.watch.cancel()
+            await asyncio.gather(self.watch, return_exceptions=True)
