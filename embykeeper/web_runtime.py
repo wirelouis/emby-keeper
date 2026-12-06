@@ -22,7 +22,7 @@ def non_checkin_signature(cfg):
     """
     data = cfg.model_dump()
     for field in ("checkiner", "time", "timeout", "retries", "concurrent", "random",
-                  "emby", "watchtime", "watch_concurrent", "interval", "notifier"):
+                  "emby", "watchtime", "watch_concurrent", "notifier"):
         data.pop(field, None)
 
     def strip_site(container, key):
