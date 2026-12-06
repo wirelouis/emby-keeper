@@ -8,7 +8,7 @@ from typing import Optional, Union
 
 import tomli as tomllib
 from loguru import logger
-from watchfiles import awatch
+from hashlib import sha256
 from pydantic import ValidationError
 from appdirs import user_data_dir
 
@@ -33,6 +33,10 @@ class ConfigManager(ProxyBase):
         "_cache",
         "_observer",
         "_callbacks",
+        "_validators",
+        "file_revision",
+        "file_requested_revision",
+        "file_error",
     )
 
     def __init__(self, conf_file=None):
@@ -43,6 +47,10 @@ class ConfigManager(ProxyBase):
         self._conf_file = conf_file
         self._cache = None
         self._observer = None
+        self._validators = []
+        self.file_revision = None
+        self.file_requested_revision = None
+        self.file_error = None
         self._callbacks = {
             "change": {},  # key -> [callback_funcs]
             "list_change": {},  # key -> [callback_funcs]
@@ -66,6 +74,10 @@ class ConfigManager(ProxyBase):
         if not self._cache:
             raise RuntimeError("config not loaded")
         return self._cache
+
+    def on_validate(self, callback):
+        """Validate a candidate before replacing the live configuration."""
+        self._validators.append(callback)
 
     def on_change(self, key, callback):
         """Register a callback for when a config value changes"""
@@ -129,7 +141,6 @@ class ConfigManager(ProxyBase):
         if value:
             old_config = self._cache
             self._cache = value
-            self._conf_file = None
             self._process_changes(old_config, value)
             return True
         else:
@@ -549,14 +560,28 @@ class ConfigManager(ProxyBase):
             return None
 
     async def start_observer(self):
-        async def observer():
-            async for changes in awatch(self._conf_file):
-                logger.info(f"配置文件已更改, 正在重新加载.")
-                await self.reload_conf(self._conf_file)
+        # Poll the path, not its inode: editors and Docker-mounted directories
+        # commonly replace files atomically. Only parse a changed revision.
+        path = self._conf_file
 
-        if self._observer:
+        async def observer():
+            while True:
+                await asyncio.sleep(2)
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    if self.file_error != "配置文件暂不可读":
+                        self.file_error = "配置文件暂不可读"
+                        logger.warning("配置文件暂不可读, 保留当前生效配置.")
+                    continue
+                revision = sha256(data).hexdigest()
+                if revision != self.file_requested_revision or self.file_error == "配置文件暂不可读":
+                    logger.info("配置文件已更改, 正在校验并重新加载.")
+                    await self.reload_conf(path, data=data)
+
+        if self._observer and not self._observer.done():
             self._observer.cancel()
-            asyncio.gather(self._observer, return_exceptions=True)
+            await asyncio.gather(self._observer, return_exceptions=True)
         self._observer = asyncio.create_task(observer())
 
     @staticmethod
@@ -577,61 +602,62 @@ class ConfigManager(ProxyBase):
             logger.debug("您正在使用环境变量配置.")
         return config
 
-    async def reload_conf(self, conf_file=None):
-        """Load config from provided file or config.toml at cwd."""
-        cfg_dict = {}
-        env_config = os.environ.get(f"EK_CONFIG", None)
-        if env_config:
-            cfg_dict.update(self.load_config_str(env_config))
-        else:
-            if self.windows:
-                default_conf_file = self.basedir / "config.toml"
-            else:
-                default_conf_file = Path("config.toml")
-            if conf_file:
-                conf_file = Path(conf_file)
-            elif self._conf_file:
-                conf_file = Path(self._conf_file)
-            elif default_conf_file.is_file():
-                conf_file = default_conf_file
-            if conf_file:
-                if conf_file.suffix.lower() == ".toml":
-                    try:
-                        with open(conf_file, "rb") as f:
-                            deep_update(cfg_dict, tomllib.load(f))
-                    except tomllib.TOMLDecodeError as e:
-                        logger.error(f'配置文件 "{conf_file}" 中的 TOML 格式错误:\n\t{e}.')
-                        return False
-                    except FileNotFoundError:
-                        logger.error(f'配置文件 "{conf_file}" 不存在, 请您检查.')
-                        return False
-                else:
-                    logger.error(f'配置文件 "{conf_file}" 不是 TOML 格式的配置文件.')
+    async def reload_conf(self, conf_file=None, data=None):
+        """Load a validated candidate; keep the last good config on errors."""
+        env_config = os.environ.get("EK_CONFIG")
+        path = None
+        revision = None
+        try:
+            if env_config and conf_file is None and self._conf_file is None:
+                cfg_dict = self.load_config_str(env_config)
+                if cfg_dict is None:
                     return False
             else:
-                try:
-                    with open(default_conf_file, "w+", encoding="utf-8") as f:
-                        f.write(self.generate_example_config())
-                except OSError as e:
-                    logger.error(
-                        f'无法写入默认配置文件 "{default_conf_file}", 请确认是否有权限进行该目录写入: {e}.'
-                    )
+                default = self.basedir / "config.toml" if self.windows else Path("config.toml")
+                path = Path(conf_file or self._conf_file or default).absolute()
+                if not path.is_file() and conf_file is None and self._conf_file is None:
+                    path.write_text(self.generate_example_config(), encoding="utf-8")
+                    logger.warning("需要一个 TOML 格式的配置文件, 已生成参考配置.")
                     return False
-                logger.warning("需要一个 TOML 格式的配置文件.")
-                logger.warning(f'您可以根据生成的参考配置文件 "{default_conf_file}" 进行配置')
-                return False
-
-        cfg_model = self.validate_config(cfg_dict)
-        if not cfg_model:
-            return False
-
-        if conf_file:
-            logger.debug(f"现在使用的配置文件为: {conf_file.absolute()}")
-            self.set(cfg_model)
-            if not self._conf_file == conf_file:
-                self._conf_file = conf_file
+                if path.suffix.lower() != ".toml":
+                    raise ValueError("配置文件必须使用 TOML 格式")
+                raw = data if data is not None else path.read_bytes()
+                revision = sha256(raw).hexdigest()
+                self.file_requested_revision = revision
+                cfg_dict = tomllib.loads(raw.decode("utf-8"))
+            if os.environ.get("EK_MONGODB") and not cfg_dict.get("mongodb"):
+                cfg_dict["mongodb"] = os.environ["EK_MONGODB"]
+            cfg_model = self.validate_config(cfg_dict)
+            if cfg_model is None:
+                raise ValueError("配置字段校验失败, 请查看控制台日志")
+            if self._cache is not None:
+                # Runtime/CLI flags must survive a hot reload.
+                for key in ("debug_cron", "nofail", "noexit"):
+                    setattr(cfg_model, key, getattr(self._cache, key))
+                for validate in self._validators:
+                    validate(cfg_model)
+            if not self.set(cfg_model):
+                raise ValueError("配置校验失败")
+            self.file_revision = revision
+            self.file_error = None
+            if path is not None and self._conf_file != path:
+                self._conf_file = path
                 await self.start_observer()
+            if revision:
+                logger.info(f"配置已载入 (版本 {revision[:12]}), 等待任务管理器确认.")
             return True
+        except (OSError, UnicodeError, tomllib.TOMLDecodeError, ValueError) as exc:
+            # Do not echo raw TOML or credentials in status responses.
+            if isinstance(exc, tomllib.TOMLDecodeError):
+                self.file_error = "TOML 格式错误, 请检查配置文件"
+            elif isinstance(exc, OSError):
+                self.file_error = "配置文件暂不可读"
+            elif isinstance(exc, UnicodeError):
+                self.file_error = "配置文件编码必须为 UTF-8"
+            else:
+                self.file_error = str(exc)
+            logger.error(f"配置未应用: {self.file_error}; 保留上一次有效配置.")
+            return False
 
 
 class CallbackHandle:
