@@ -42,12 +42,14 @@ def get_names(type: str, allow_ignore=False) -> List[str]:
     results = []
     typemodule = import_module(f"{__telechecker__}.{sub}")
     for _, mn, _ in pkgutil.iter_modules(typemodule.__path__):
-        module = import_module(f"{__telechecker__}.{sub}.{mn}")
-        if not allow_ignore:
-            if not getattr(module, "__ignore__", False):
+        if allow_ignore:
+            # The catalog only needs file names; importing every adapter can fail
+            # on optional dependencies and needlessly initialize Telegram libraries.
+            if not mn.startswith("_") and not mn.startswith("test"):
                 results.append(mn)
         else:
-            if (not mn.startswith("_")) and (not mn.startswith("test")):
+            module = import_module(f"{__telechecker__}.{sub}.{mn}")
+            if not getattr(module, "__ignore__", False):
                 results.append(mn)
     return results
 

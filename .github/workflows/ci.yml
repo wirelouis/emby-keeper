@@ -54,7 +54,7 @@ jobs:
         run: |
           set -eu
           data="$(mktemp -d)"
-          trap 'docker logs ek-smoke || true; docker rm -f ek-smoke || true; rm -rf "$data"' EXIT
+          trap 'docker logs ek-smoke || true; docker rm -f ek-smoke || true; sudo rm -rf -- "$data"' EXIT
           cat > "$data/config.toml" <<'EOF'
           [checkiner]
           interval_days = "1"

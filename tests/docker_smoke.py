@@ -16,9 +16,13 @@ client = build_opener(HTTPCookieProcessor(CookieJar()))
 def req(path, data=None, form=False):
     payload = None if data is None else (urlencode(data).encode() if form else json.dumps(data).encode())
     headers = {} if data is None else {"Content-Type": "application/x-www-form-urlencoded" if form else "application/json"}
-    with client.open(Request(base + path, data=payload, headers=headers), timeout=5) as response:
-        body = response.read()
-        return json.loads(body) if "application/json" in response.headers.get("Content-Type", "") else body
+    try:
+        with client.open(Request(base + path, data=payload, headers=headers), timeout=30) as response:
+            body = response.read()
+            return json.loads(body) if "application/json" in response.headers.get("Content-Type", "") else body
+    except HTTPError as exc:
+        print(f"{path}: HTTP {exc.code}: {exc.read().decode('utf-8', errors='replace')}", file=sys.stderr)
+        raise
 
 def until(predicate, timeout=60):
     end = time.monotonic() + timeout
@@ -63,6 +67,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "--after-restart":
 
 state = until(lambda: ready(count=0))
 assert len(state["accounts"]) == 1
+assert "bibi" in state["catalog"] and "cc" in state["catalog"]
 pid = state["pid"]
 account = state["accounts"][0]["id"]
 new = change("bibi", True, state)
@@ -79,6 +84,7 @@ try:
     raise AssertionError("Invalid site accepted")
 except HTTPError as exc:
     assert exc.code == 400
+assert req("/checkins/status")["desired"] == state["desired"], "Invalid site changed configuration"
 new = change("cc", False, state)
 state = until(lambda: ready(new["revision"], 1))
 assert state["pid"] == pid and state["sites"][0]["next"] == old

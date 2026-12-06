@@ -121,6 +121,7 @@ class CheckinerManager:
             "revision": self.applied_revision, "requested": config.file_requested_revision,
             "error": config.file_error or self.reconcile_error or ("有签到调度任务已停止" if any(t.done() for t in self.tasks.values()) else None), "sites": rows,
             "commands": getattr(self, "commands", {}),
+            "catalog": sorted(get_names("checkiner", allow_ignore=True)),
         })
 
     async def reconcile(self):

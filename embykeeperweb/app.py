@@ -11,7 +11,9 @@ import pty
 import select
 import fcntl
 import struct
-from subprocess import Popen, PIPE
+from subprocess import Popen, PIPE, run as run_subprocess, TimeoutExpired
+import json
+import sys
 import termios
 import threading
 import time
@@ -239,8 +241,6 @@ def local_status():
 @bp.route("/checkins/status")
 @login_required
 def checkin_status():
-    from embykeeper.telegram.dynamic import get_names
-
     status = local_status()
     if status.get("available"):
         try:
@@ -250,10 +250,7 @@ def checkin_status():
                                   for a in cfg.telegram.account or []]
         except Exception:
             status["accounts"] = []
-        try:
-            status["catalog"] = sorted(get_names("checkiner", allow_ignore=True))
-        except Exception:
-            status["catalog"] = []
+        status.setdefault("catalog", [])
     response = jsonify(status)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -271,14 +268,11 @@ def checkin_change():
     site = body.get("site")
     if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site):
         return jsonify({"error": "站点名称无效"}), 400
-    from embykeeper.telegram.dynamic import get_cls, get_names
+    if site in ("all", "sgk"):
+        return jsonify({"error": "请选择单个站点"}), 400
+    if not isinstance(body.get("enabled"), bool):
+        return jsonify({"error": "启用状态无效"}), 400
     try:
-        if site in ("all", "sgk"):
-            return jsonify({"error": "请选择单个站点"}), 400
-        classes = get_cls("checkiner", [site], strict=True)
-        if not classes:
-            return jsonify({"error": "无法加载该站点"}), 400
-        site = getattr(classes[0], "templ_name", None) or classes[0].__module__.rsplit(".", 1)[-1]
         with app.config["lock"]:
             raw = local.read_bytes()
             if revision(raw) != body.get("revision"):
@@ -292,17 +286,27 @@ def checkin_change():
                     return jsonify({"error": "请先启用账号签到功能"}), 409
                 names = a.site.checkiner if a.site and a.site.checkiner is not None else (
                     cfg.site.checkiner if cfg.site else None)
-                classes = get_cls("checkiner", names, strict=True)
-                selected = sorted({getattr(c, "templ_name", None) or c.__module__.rsplit(".", 1)[-1]
-                                   for c in classes})
-                if body.get("enabled") is True:
-                    if site not in selected:
-                        selected.append(site)
-                elif body.get("enabled") is False:
-                    selected = [x for x in selected if x != site]
-                else:
-                    return jsonify({"error": "启用状态无效"}), 400
-                account = doc["telegram"]["account"][i]
+                # Telegram adapters import asyncio-dependent libraries. Never import
+                # them in an Eventlet request greenlet: use a clean Python process.
+                result = run_subprocess(
+                    [sys.executable, "-m", "embykeeper.telegram.checkin_selection"],
+                    input=json.dumps({"names": names, "site": site, "enabled": body["enabled"]}),
+                    capture_output=True, text=True, timeout=25,
+                )
+                if result.returncode:
+                    logger.warning("签到站点校验子进程异常退出: {}", result.returncode)
+                    return jsonify({"error": "站点校验服务暂不可用"}), 503
+                try:
+                    resolved = json.loads(result.stdout)
+                except ValueError:
+                    logger.warning("签到站点校验子进程返回了无效响应")
+                    return jsonify({"error": "站点校验服务返回异常"}), 503
+                if "error" in resolved:
+                    return jsonify({"error": resolved["error"]}), 400
+                selected = resolved["selected"]
+                # Preserve both modern [[telegram.account]] and legacy [[telegram]].
+                telegram = doc["telegram"]
+                account = telegram["account"][i] if isinstance(telegram, dict) else telegram[i]
                 if "site" not in account:
                     account["site"] = tomlkit.inline_table()
                 account["site"]["checkiner"] = selected
@@ -311,7 +315,10 @@ def checkin_change():
                 atomic_write(local, data)
                 return jsonify({"saved": True, "revision": revision(data)})
             return jsonify({"error": "账号不存在"}), 404
-    except Exception:
+    except TimeoutExpired:
+        return jsonify({"error": "站点校验超时，请稍后重试"}), 503
+    except Exception as exc:
+        logger.warning("签到配置修改失败: {}", type(exc).__name__)
         return jsonify({"error": "站点配置无法校验或写入，请检查控制台"}), 400
 
 
