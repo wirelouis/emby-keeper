@@ -3,6 +3,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from http.cookiejar import CookieJar
 from urllib.request import build_opener, HTTPCookieProcessor, Request
 from urllib.parse import urlencode
@@ -44,12 +45,26 @@ def ready(expected=None, count=None):
     s = req("/checkins/status")
     return s if s.get("applied") and (expected is None or s.get("revision") == expected) and (count is None or len(s["sites"]) == count) else None
 
+def change(site, enabled, state):
+    return req("/checkins/change", {"account": state["accounts"][0]["id"], "site": site,
+                                   "enabled": enabled, "revision": state["desired"]})
+
+snapshot = Path(sys.argv[2])
+if len(sys.argv) > 3 and sys.argv[3] == "--after-restart":
+    before = json.loads(snapshot.read_text())
+    state = until(lambda: ready(before["revision"], 1))
+    assert state["instance"] != before["instance"], "Stale worker status after restart"
+    assert state["sites"][0]["site"] == "bibi"
+    assert state["sites"][0]["next"] == before["next"], "Cached plan was lost"
+    new = change("bibi", False, state)
+    until(lambda: ready(new["revision"], 0))
+    print("Docker restart persistence passed")
+    sys.exit(0)
+
 state = until(lambda: ready(count=0))
 assert len(state["accounts"]) == 1
 pid = state["pid"]
 account = state["accounts"][0]["id"]
-def change(site, enabled, state):
-    return req("/checkins/change", {"account": account, "site": site, "enabled": enabled, "revision": state["desired"]})
 new = change("bibi", True, state)
 state = until(lambda: ready(new["revision"], 1))
 assert state["pid"] == pid and state["sites"][0]["site"] == "bibi"
@@ -79,7 +94,6 @@ assert error["pid"] == pid and error["sites"][0]["site"] == "bibi"
 new = req("/config/save", {"config": valid, "revision": error["desired"]})
 state = until(lambda: ready(new["revision"], 1))
 assert state["pid"] == pid
-new = change("bibi", False, state)
-state = until(lambda: ready(new["revision"], 0))
-assert state["pid"] == pid
+snapshot.write_text(json.dumps({"revision": state["revision"], "instance": state["instance"],
+                                "next": state["sites"][0]["next"]}))
 print("Docker Web smoke test passed: same PID, add/remove, unchanged schedule, invalid config, recovery")

@@ -229,7 +229,9 @@ def local_status():
         fresh = 0 <= (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
     except (KeyError, ValueError, TypeError):
         fresh = False
-    online = bool(proc and proc.poll() is None and status.get("pid") == proc.pid and fresh)
+    online = bool(proc and proc.poll() is None and status.get("pid") == proc.pid and fresh
+                  and status.get("instance") == app.config.get("runtime_instance")
+                  and app.config.get("runtime_instance"))
     return {**status, "available": True, "online": online, "desired": current,
             "applied": online and status.get("revision") == current and not status.get("error")}
 
@@ -329,7 +331,8 @@ def checkin_run():
     cid = "command-" + uuid.uuid4().hex
     write_json(app.config["runtime_dir"] / (cid + ".json"),
                {**{k: row[k] for k in ("account", "site", "variant")},
-                "pid": status["pid"], "revision": status["revision"], "at": datetime.now().isoformat()})
+                "pid": status["pid"], "instance": status["instance"],
+                "revision": status["revision"], "at": datetime.now().isoformat()})
     return jsonify({"command": cid}), 202
 
 
@@ -433,6 +436,7 @@ def start_proc(instant=False):
     if local and local.is_file():
         args = [a for a in args if a not in ("--public", "-P")]
         args.append(str(local))
+    app.config["runtime_instance"] = uuid.uuid4().hex
     p = Popen(
         args,
         stdin=slave_fd,
@@ -442,6 +446,7 @@ def start_proc(instant=False):
             **os.environ,
             "EK_CONFIG": "" if local and local.is_file() else app.config["config"],
             "EK_RUNTIME_DIR": str(app.config["runtime_dir"]) if local and local.is_file() else "",
+            "EK_RUNTIME_INSTANCE": app.config["runtime_instance"],
             "EK_MONGODB": app.config["mongodb"],
             "TZ": "Asia/Shanghai",
         },

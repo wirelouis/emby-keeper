@@ -37,6 +37,7 @@ class CheckinerManager:
         self.manual_tasks = set()
         self.changed = asyncio.Event()
         self.root = Path(os.environ["EK_RUNTIME_DIR"]) if os.environ.get("EK_RUNTIME_DIR") else None
+        self.instance = os.environ.get("EK_RUNTIME_INSTANCE")
         if self.root:
             self.history = read_json(self.root / "history.json", {}) or {}
         config.on_validate(self.validate)
@@ -116,7 +117,7 @@ class CheckinerManager:
                 "history": self.history.get(self.history_key(key), [])[-30:],
             })
         write_json(self.root / "status.json", {
-            "pid": os.getpid(), "at": datetime.now().isoformat(),
+            "pid": os.getpid(), "instance": self.instance, "at": datetime.now().isoformat(),
             "revision": self.applied_revision, "requested": config.file_requested_revision,
             "error": config.file_error or self.reconcile_error or ("有签到调度任务已停止" if any(t.done() for t in self.tasks.values()) else None), "sites": rows,
             "commands": getattr(self, "commands", {}),
@@ -282,6 +283,7 @@ class CheckinerManager:
                         except (KeyError, ValueError, TypeError):
                             pass
                         if (key and key not in self.running and fresh and command.get("pid") == os.getpid()
+                                and command.get("instance") == self.instance
                                 and command.get("revision") == self.applied_revision
                                 and self.applied_revision == config.file_revision and not config.file_error):
                             self.launch(key, instant=True)

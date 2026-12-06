@@ -62,9 +62,9 @@ jobs:
           EOF
           docker run --rm embykeeper:smoke --version
           docker run -d --name ek-smoke -p 127.0.0.1:18180:1818 -e EK_WEBPASS="$SMOKE_WEBPASS" -v "$data:/app" embykeeper:smoke -c
-          python tests/docker_smoke.py http://127.0.0.1:18180
+          python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json"
           docker restart ek-smoke
-          python tests/docker_smoke.py http://127.0.0.1:18180
+          python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json" --after-restart
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
