@@ -16,14 +16,12 @@ async def resolve_selection(payload):
     from .dynamic import get_cls
 
     config.set(Config())
-    site = payload.get("site")
-    enabled = payload.get("enabled")
     names = payload.get("names")
+    changes = payload.get("changes")
+    if changes is None:
+        changes = [{"site": payload.get("site"), "enabled": payload.get("enabled")}]
     if (
-        not isinstance(site, str)
-        or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site)
-        or site in ("all", "sgk")
-        or not isinstance(enabled, bool)
+        not isinstance(changes, list) or not 1 <= len(changes) <= 200
         or (names is not None and (not isinstance(names, list) or not all(isinstance(n, str) for n in names)))
     ):
         raise ValueError("站点选择无效")
@@ -31,15 +29,26 @@ async def resolve_selection(payload):
     def canonical(cls):
         return getattr(cls, "templ_name", None) or cls.__module__.rsplit(".", 1)[-1]
 
-    requested = get_cls("checkiner", [site], strict=True)
-    if not requested:
-        raise ValueError("无法加载该站点")
-    site = canonical(requested[0])
     selected = {canonical(cls) for cls in get_cls("checkiner", names, strict=True)}
-    if enabled:
-        selected.add(site)
-    else:
-        selected.discard(site)
+    for change in changes:
+        if not isinstance(change, dict):
+            raise ValueError("站点选择无效")
+        site, enabled = change.get("site"), change.get("enabled")
+        if (
+            not isinstance(site, str)
+            or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site)
+            or site in ("all", "sgk")
+            or not isinstance(enabled, bool)
+        ):
+            raise ValueError("站点选择无效")
+        requested = get_cls("checkiner", [site], strict=True)
+        if not requested:
+            raise ValueError("无法加载该站点")
+        site = canonical(requested[0])
+        if enabled:
+            selected.add(site)
+        else:
+            selected.discard(site)
     return {"selected": sorted(selected)}
 
 

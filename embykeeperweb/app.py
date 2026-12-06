@@ -40,6 +40,7 @@ from embykeeper.config import config as ek_config
 from embykeeper.cache import cache as ek_cache
 from embykeeper.schema import Config
 from embykeeper.runtime import atomic_write, read_json, write_json, revision, account_id
+from embykeeper.web_runtime import MODULES, module_summary, validate_interval, validate_time_range
 
 from . import __version__
 
@@ -98,7 +99,7 @@ def exit_handler():
 
 @bp.route("/")
 def index():
-    return redirect(url_for("main.console"))
+    return redirect(url_for("main.dashboard") if app.config.get("local_config") else url_for("main.console"))
 
 
 def is_authenticated():
@@ -251,6 +252,12 @@ def checkin_status():
         except Exception:
             status["accounts"] = []
         status.setdefault("catalog", [])
+    worker = worker_status()
+    status["restart_required"] = bool(worker.get("restart_required"))
+    status["restore_available"] = bool(worker.get("restore_available"))
+    if worker.get("online") and worker.get("modules", {}).get("checkiner") == "not_loaded":
+        status["error"] = "当前启动参数未加载签到模块"
+        status["applied"] = False
     response = jsonify(status)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -265,13 +272,19 @@ def checkin_change():
     body = request.get_json(silent=True) or {}
     if not isinstance(body, dict):
         return jsonify({"error": "请求格式无效"}), 400
-    site = body.get("site")
-    if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site):
-        return jsonify({"error": "站点名称无效"}), 400
-    if site in ("all", "sgk"):
-        return jsonify({"error": "请选择单个站点"}), 400
-    if not isinstance(body.get("enabled"), bool):
-        return jsonify({"error": "启用状态无效"}), 400
+    changes = body.get("changes")
+    if changes is None:
+        changes = [{"site": body.get("site"), "enabled": body.get("enabled")}]
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 200:
+        return jsonify({"error": "站点选择无效"}), 400
+    for change in changes:
+        if not isinstance(change, dict):
+            return jsonify({"error": "站点选择无效"}), 400
+        site = change.get("site")
+        if not isinstance(site, str) or not re.fullmatch(r"\w+|templ_\w+<@?\w+>", site) or site in ("all", "sgk"):
+            return jsonify({"error": "站点名称无效"}), 400
+        if not isinstance(change.get("enabled"), bool):
+            return jsonify({"error": "启用状态无效"}), 400
     try:
         with app.config["lock"]:
             raw = local.read_bytes()
@@ -290,7 +303,7 @@ def checkin_change():
                 # them in an Eventlet request greenlet: use a clean Python process.
                 result = run_subprocess(
                     [sys.executable, "-m", "embykeeper.telegram.checkin_selection"],
-                    input=json.dumps({"names": names, "site": site, "enabled": body["enabled"]}),
+                    input=json.dumps({"names": names, "changes": changes}),
                     capture_output=True, text=True, timeout=25,
                 )
                 if result.returncode:
@@ -343,6 +356,196 @@ def checkin_run():
     return jsonify({"command": cid}), 202
 
 
+def worker_status():
+    local = app.config.get("local_config")
+    proc = app.config.get("proc")
+    if not local:
+        return {"available": False, "online": False, "applied": False}
+    root = app.config["runtime_dir"]
+    status = read_json(root / "worker.json", {}) or {}
+    try:
+        desired = revision(local.read_bytes())
+    except OSError:
+        return {"available": True, "online": False, "applied": False, "error": "配置文件暂不可读"}
+    try:
+        fresh = 0 <= (datetime.now() - datetime.fromisoformat(status["at"])).total_seconds() < 12
+    except (KeyError, ValueError, TypeError):
+        fresh = False
+    online = bool(proc and proc.poll() is None and fresh and status.get("pid") == proc.pid
+                  and status.get("instance") == app.config.get("runtime_instance"))
+    restore = False
+    try:
+        restore = revision((root / "last-good.toml").read_bytes()) != desired
+    except OSError:
+        pass
+    return {**status, "available": True, "online": online,
+            "process_running": bool(proc and proc.poll() is None),
+            "desired": desired, "restore_available": restore,
+            "applied": bool(online and status.get("revision") == desired and status.get("ack") and not status.get("error"))}
+
+
+@bp.route("/dashboard")
+@login_required
+def dashboard():
+    return render_template("dashboard.html", prefix=app.config["BASE_PREFIX"], version=version)
+
+
+@bp.route("/modules/status")
+@login_required
+def modules_status():
+    state = worker_status()
+    if state.get("available"):
+        try:
+            cfg = Config.model_validate(tomllib.loads(app.config["local_config"].read_text(encoding="utf-8")))
+            state["settings"] = module_summary(cfg)
+        except Exception:
+            state["config_error"] = "当前保存的配置无法解析，请修复或恢复上次有效配置"
+    response = jsonify(state)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def account_doc(doc, kind, index):
+    section = doc[kind]
+    return section[index] if isinstance(section, list) else section["account"][index]
+
+
+@bp.route("/modules/change", methods=["POST"])
+@login_required
+def modules_change():
+    local = app.config.get("local_config")
+    if not local:
+        return jsonify({"error": "当前部署方式不支持"}), 409
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return jsonify({"error": "请求格式无效"}), 400
+    module, enabled = body.get("module"), body.get("enabled")
+    if module not in MODULES or module == "checkiner" or not isinstance(enabled, bool):
+        return jsonify({"error": "模块或启用状态无效"}), 400
+    try:
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+            cfg = Config.model_validate(tomllib.loads(raw.decode("utf-8")))
+            doc = tomlkit.parse(raw.decode("utf-8"))
+            if module == "notifier":
+                # Normalize legacy scalar forms, preserve any configured endpoint.
+                if "notifier" not in doc or not isinstance(doc["notifier"], dict):
+                    doc["notifier"] = tomlkit.inline_table()
+                    for key, value in (cfg.notifier.model_dump(exclude_none=True) if cfg.notifier else {}).items():
+                        doc["notifier"][key] = value
+                doc["notifier"]["enabled"] = enabled
+                if "immediately" in body:
+                    if not isinstance(body["immediately"], bool):
+                        raise ValueError("通知设置无效")
+                    doc["notifier"]["immediately"] = body["immediately"]
+            else:
+                index = body.get("index")
+                if type(index) is not int or index < 0:
+                    raise ValueError("账号选择无效")
+                if module in ("emby", "subsonic"):
+                    accounts = getattr(cfg, module).account or []
+                    if index >= len(accounts):
+                        raise ValueError("账号不存在")
+                    account = account_doc(doc, module, index)
+                    account["enabled"] = enabled
+                    for key, validator in (("interval_days", validate_interval), ("time_range", validate_time_range)):
+                        if key in body:
+                            value = body[key]
+                            validator(value)
+                            if value:
+                                account[key] = value
+                            else:
+                                account.pop(key, None)
+                else:
+                    accounts = cfg.telegram.account or []
+                    if index >= len(accounts):
+                        raise ValueError("账号不存在")
+                    account = account_doc(doc, "telegram", index)
+                    account[module] = enabled
+                    if "sites" in body:
+                        names = body["sites"]
+                        if not isinstance(names, list) or len(names) > 200 or not all(
+                            isinstance(name, str) and re.fullmatch(r"[+-]?(?:\w+|templ_\w+<@?\w+>)", name)
+                            for name in names
+                        ):
+                            raise ValueError("站点列表格式无效")
+                        if names:
+                            if "site" not in account:
+                                account["site"] = tomlkit.inline_table()
+                            account["site"][module] = list(dict.fromkeys(names))
+                        elif "site" in account:
+                            account["site"].pop(module, None)
+            data = tomlkit.dumps(doc).encode("utf-8")
+            Config.model_validate(tomllib.loads(data.decode("utf-8")))
+            atomic_write(local, data)
+            return jsonify({"saved": True, "revision": revision(data)})
+    except ValueError:
+        return jsonify({"error": "设置无效，请检查账号、时间或站点格式"}), 400
+    except Exception as exc:
+        logger.warning("模块配置修改失败: {}", type(exc).__name__)
+        return jsonify({"error": "无法保存模块配置"}), 400
+
+
+@bp.route("/config/restore", methods=["POST"])
+@login_required
+def config_restore():
+    local = app.config.get("local_config")
+    body = request.get_json(silent=True) or {}
+    if not local or not isinstance(body, dict):
+        return jsonify({"error": "当前部署方式不支持"}), 409
+    try:
+        with app.config["lock"]:
+            if revision(local.read_bytes()) != body.get("revision"):
+                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+            previous = (app.config["runtime_dir"] / "last-good.toml").read_bytes()
+            Config.model_validate(tomllib.loads(previous.decode("utf-8")))
+            atomic_write(local, previous)
+            return jsonify({"saved": True, "revision": revision(previous)})
+    except (OSError, ValueError):
+        return jsonify({"error": "没有可用的上次有效配置"}), 409
+
+
+@bp.route("/modules/restart", methods=["POST"])
+@login_required
+def modules_restart():
+    local = app.config.get("local_config")
+    body = request.get_json(silent=True) or {}
+    if not local or not isinstance(body, dict) or body.get("confirmed") is not True:
+        return jsonify({"error": "请确认重启运行进程"}), 400
+    with app.config["lock"]:
+        try:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+            Config.model_validate(tomllib.loads(raw.decode("utf-8")))
+            status = worker_status()
+            if status.get("online") and status.get("error") and not status.get("restart_required"):
+                return jsonify({"error": "当前配置存在错误，请先修复或恢复有效配置"}), 409
+            proc = app.config["proc"]
+            old_fd = app.config["fd"]
+            app.config["fd"] = None
+            app.config["proc"] = None
+            if proc and proc.poll() is None:
+                kill_proc(proc)
+                if proc.poll() is None:
+                    app.config["proc"] = proc
+                    app.config["fd"] = old_fd
+                    return jsonify({"error": "旧进程尚未停止"}), 503
+            if old_fd is not None:
+                try:
+                    os.close(old_fd)
+                except OSError:
+                    pass
+            app.config["hist"] = ""
+            start_proc(instant=False)
+            return jsonify({"started": True, "instance": app.config["runtime_instance"]}), 202
+        except Exception as exc:
+            logger.warning("运行进程重启失败: {}", type(exc).__name__)
+            return jsonify({"error": "启动失败，请查看控制台"}), 500
+
+
 @bp.route("/healthz")
 def healthz():
     return "200 OK"
@@ -390,6 +593,8 @@ def resize(data):
 
 @socketio.on("connect", namespace="/pty")
 def handle_connect():
+    if not is_authenticated():
+        return False
     logger.debug(f"Console connected from {request.sid}")
 
 
@@ -403,14 +608,14 @@ def default_error_handler(e):
     logger.error(f"SocketIO error occurred: {str(e)}")
 
 
-def read_and_forward_pty_output():
+def read_and_forward_pty_output(instance):
     threading.current_thread().name = "pty_reader"
     max_read_bytes = 1024 * 20
-    while True:
+    while app.config.get("runtime_instance") == instance:
         if app.config["fd"]:
             try:
                 with app.config["lock"]:
-                    if app.config["fd"]:
+                    if app.config["fd"] and app.config.get("runtime_instance") == instance:
                         (data, _, _) = select.select([app.config["fd"]], [], [], 1.0)
                         if data:
                             output = os.read(app.config["fd"], max_read_bytes).decode(errors="ignore")
@@ -465,7 +670,7 @@ def start_proc(instant=False):
     app.config["fd"] = master_fd
     app.config["proc"] = p
     logger.debug(f"Embykeeper started at: {p.pid}.")
-    socketio.start_background_task(target=read_and_forward_pty_output)
+    socketio.start_background_task(target=read_and_forward_pty_output, instance=app.config["runtime_instance"])
 
 
 @socketio.on("embykeeper_start", namespace="/pty")
@@ -505,7 +710,7 @@ def kill():
 def kill_proc(proc: Popen):
     try:
         proc.send_signal(signal.SIGINT)
-        for _ in range(20):
+        for _ in range(50):
             if proc.poll() is not None:
                 break
             time.sleep(0.1)
