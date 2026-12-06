@@ -16,12 +16,12 @@ window.EK = (() => {
       const opts = {cache:"no-store",signal:ctrl.signal};
       if (body !== undefined) Object.assign(opts,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       const res = await fetch(prefix+path,opts);
-      if (res.redirected || res.status === 401) throw new Error("登录已失效，请重新登录");
+      if (res.redirected || res.status === 401) throw new Error("登录已过期，请重新登录");
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "操作失败");
       return data;
     } catch(e) {
-      if(e.name === "AbortError") throw new Error("连接超时，请检查运行状态");
+      if(e.name === "AbortError") throw new Error("连接超时，请检查网络后重试");
       throw e;
     } finally {clearTimeout(timer);}
   }
