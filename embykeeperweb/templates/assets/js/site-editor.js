@@ -17,7 +17,7 @@
     }else{
       control.type=f.kind==="secret"?"password":f.kind==="int"?"number":"text";
       control.autocomplete=f.kind==="secret"?"new-password":"off";
-      control.spellcheck=false;control.placeholder=f.hint||"";
+      control.spellcheck=false;control.placeholder=active?.target.module==="checkiner_global"||f.kind==="bot"?"":(f.hint||"");
       if(f.kind==="int")control.step="1";
     }
     control.value=f.value;
@@ -41,7 +41,7 @@
     const id=++serial;
     active={id,target:{...target},onSaved,view:null,saving:false};
     $("site-editor-title").textContent=["checkiner_global","notifier"].includes(target.module)?title:title+"设置";
-    $("site-editor-path").textContent="";
+    $("site-editor-path").textContent="";$("site-editor-path").closest("details").open=false;
     $("site-editor-fields").replaceChildren();
     $("site-editor-extra").value="";
     $("site-extra-details").hidden=true;
@@ -63,7 +63,7 @@
       $("site-extra-details").hidden=view.allow_extra===false;
       $("site-extra-details").open=!view.fields.length;
       $("site-editor-hint").hidden=false;
-      $("site-editor-hint").textContent=target.module==="checkiner_global"?"保存后自动生效。留空恢复程序默认值。":target.module==="checkiner"?"保存后自动生效。机器人用户名留空使用原机器人；时间、间隔留空使用默认设置。":["emby","notifier"].includes(target.module)?"保存后自动生效，无需重启。可选参数留空使用默认值。":"保存后需重启服务。可选参数留空使用默认值。";
+      $("site-editor-hint").textContent=target.module==="checkiner_global"?"保存后自动生效。留空恢复程序默认值。":target.module==="checkiner"?"保存后自动生效。机器人用户名留空使用原机器人；时间和间隔留空使用默认值。":["emby","notifier"].includes(target.module)?"保存后自动生效，无需重启。可选参数留空使用默认值。":"保存后需重启服务。可选参数留空使用默认值。";
       updateSave();
     }catch(e){
       if(active?.id===id){$("site-editor-message").textContent="读取失败";setError(e.message);}
@@ -107,7 +107,7 @@
     $("service-sites-list").replaceChildren();
     for(const r of rows){
       const item=el("div","catalog-row"),info=el("div","site-list-info");
-      info.append(el("strong","",r.name),el("span","muted",(r.name===r.site?"":r.site+" · ")+(r.selected===true?"已启用":r.selected===false?"未启用":"状态未知")+(configured.has(r.site)?" · 已配置":"")));
+      info.append(el("strong","",r.name),el("span","muted",(r.name===r.site?"":r.site+" · ")+(r.selected===true?"已选中":r.selected===false?"未选中":"状态未知")+(configured.has(r.site)?" · 已配置":"")));
       const b=button("编辑",()=>open({...list.target,site:r.site,revision:list.view.revision},r.name,(result,target)=>{
         const saved=list?.onSaved;
         if(list&&result.changed){list.target.revision=result.revision;list.view.revision=result.revision;loadList();}
@@ -126,7 +126,7 @@
       const view=await api("/sites/catalog",session.target);
       if(list!==session||!listDialog.open)return;
       list.view=view;
-      $("service-sites-message").textContent=(view.warning?view.warning+" · ":"")+(view.scope==="account"?"仅修改当前账号。":"站点共用设置")+(view.sites.length?" · "+view.sites.length+" 个站点":"");
+      $("service-sites-message").textContent=(view.warning?view.warning+" · ":"")+(view.scope==="account"?"当前账号设置":"站点共用设置")+(view.sites.length?" · "+view.sites.length+" 个站点":"");
       if(!view.sites.some(r=>r.selected||view.configured.includes(r.site)))$("service-sites-all").checked=true;
       renderList();
     }catch(e){if(list===session)$("service-sites-message").textContent=e.message;}
@@ -135,7 +135,7 @@
   function openList(target,title,onSaved){
     if(listDialog.open||loadingList)return;
     list={target:{...target},onSaved,view:null};$("service-sites-title").textContent=title;
-    $("service-sites-subtitle").textContent="选择站点，修改设置。";
+    $("service-sites-subtitle").textContent="点击站点旁的「编辑」修改设置。";
     $("service-sites-search").value="";$("service-sites-all").checked=false;
     listDialog.showModal();loadList();
   }
