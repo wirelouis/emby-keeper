@@ -441,7 +441,7 @@ def modules_change():
         return jsonify({"error": "请求格式有误，请刷新后重试。"}), 400
     module, enabled = body.get("module"), body.get("enabled")
     if module not in MODULES or module == "checkiner" or not isinstance(enabled, bool):
-        return jsonify({"error": "模块或启用状态有误，请重新选择。"}), 400
+        return jsonify({"error": "服务设置有误，请检查后重试。"}), 400
     try:
         with app.config["lock"]:
             raw = local.read_bytes()
@@ -592,7 +592,7 @@ def site_editor():
             for field in result["fields"]:
                 if field["key"] == "bot_username":
                     names = " / ".join("@" + n.lstrip("@") if isinstance(n, str) else str(n) for n in defaults)
-                    field["hint"] = ("原机器人：" + names + "，留空使用原机器人") if names else "留空使用原机器人。部分自定义站点不支持修改。"
+                    field["hint"] = ("默认机器人：" + names + "，留空恢复默认") if names else "留空使用原机器人。部分自定义站点不支持修改。"
                     field["default_display"] = names
                     break
         return scoped_response({**result, "revision": revision(raw)})
@@ -807,7 +807,7 @@ def disconnect_on_proc_exit(proc: Popen):
     returncode = proc.wait()
     if proc == app.config["proc"]:
         logger.debug(f"Command exited with return code {returncode}.")
-        output = f"\r\n\n服务已退出，退出码 {returncode}. " "\r\n请刷新页面以重新启动服务。"
+        output = f"\r\n\n服务已退出，退出码 {returncode}。" "\r\n请刷新页面以重新启动服务。"
         app.config["hist"] += output
         socketio.emit("pty-output", {"output": output}, namespace="/pty")
 
