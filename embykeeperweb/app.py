@@ -616,6 +616,25 @@ def site_editor():
             if revision(raw) != body.get("revision"):
                 return scoped_response({"error": "配置已变化，请刷新后重新编辑"}, 409)
             result = editor_view(raw.decode("utf-8"), body)
+        if body.get("module") == "checkiner":
+            # Resolve inherited adapter targets in the isolated asyncio process.
+            # Only the validated public site code leaves this Web process.
+            try:
+                proc = run_subprocess(
+                    [sys.executable, "-m", "embykeeper.telegram.site_catalog"],
+                    input=json.dumps({"module": "checkiner", "names": [body["site"]],
+                                      "bot_defaults": True}),
+                    capture_output=True, text=True, timeout=25,
+                )
+                defaults = json.loads(proc.stdout).get("bot_defaults", []) if not proc.returncode else []
+            except (OSError, ValueError, TimeoutExpired):
+                defaults = []
+            for field in result["fields"]:
+                if field["key"] == "bot_username":
+                    names = " / ".join("@" + n.lstrip("@") if isinstance(n, str) else str(n) for n in defaults)
+                    field["hint"] = ("内置目标：" + names + "；留空恢复默认") if names else "留空使用原适配器目标；部分自定义签到器可能不支持覆盖"
+                    field["default_display"] = names
+                    break
         return scoped_response({**result, "revision": revision(raw)})
     except Exception as exc:
         logger.warning("站点配置读取失败: {}", type(exc).__name__)
