@@ -71,7 +71,7 @@ def get_cls(type: str, names: List[str] = None, strict: bool = False) -> List[Ty
         names = set(get_names(type))
 
     if "all" in names:
-        names = set(get_names(type, allow_ignore=True))
+        names = (names - {"all"}) | set(get_names(type, allow_ignore=True))
 
     if type == "checkiner":
         if "sgk" in names:

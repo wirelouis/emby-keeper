@@ -123,9 +123,18 @@ class ConfigManager(ProxyBase):
             new_list = get_value(new_config, key) if new_config else []
 
             if isinstance(old_list, (list, tuple)) and isinstance(new_list, (list, tuple)):
-                # Compare items directly instead of using sets
-                added = [item for item in new_list if item not in old_list]
-                deleted = [item for item in old_list if item not in new_list]
+                def identity(item):
+                    if key == "telegram.account":
+                        data = item.model_dump(exclude={"checkiner", "checkiner_config"})
+                        site = data.get("site") or {}
+                        site.pop("checkiner", None)
+                        data["site"] = site if any(v is not None for v in site.values()) else None
+                        return data
+                    return item
+                old_values = [identity(item) for item in old_list]
+                new_values = [identity(item) for item in new_list]
+                added = [item for item in new_list if identity(item) not in old_values]
+                deleted = [item for item in old_list if identity(item) not in new_values]
 
                 if added or deleted:
                     for callback in self._callbacks["list_change"][key]:
