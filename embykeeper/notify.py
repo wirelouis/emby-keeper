@@ -52,6 +52,14 @@ def _handle_config_change(*args):
     asyncio.create_task(_async())
 
 
+def _handle_telegram_config_change(old, new):
+    # A site's checkin selection is unrelated to the notifier's login identity.
+    def identities(accounts):
+        return [(a.phone, a.api_id, a.api_hash, a.session, a.enabled) for a in (accounts or [])]
+    if identities(old) != identities(new):
+        _handle_config_change(old, new)
+
+
 async def start_notifier():
     """消息通知初始化函数."""
     global stream_log, stream_msg, handler_log_id, handler_msg_id, change_handle_telegram, change_handle_notifier
@@ -150,7 +158,7 @@ async def start_notifier():
             filter=_filter_msg,
         )
         if not change_handle_telegram:
-            change_handle_telegram = config.on_change("telegram.account", _handle_config_change)
+            change_handle_telegram = config.on_change("telegram.account", _handle_telegram_config_change)
         if not change_handle_notifier:
             change_handle_notifier = config.on_change("notifier", _handle_config_change)
         return stream_log, stream_msg

@@ -11,7 +11,7 @@ const meta={
   notifier:{name:"消息通知",desc:"配置 Telegram / Apprise 通知方式。"}
 };
 const statuses={active:["任务活动中","good"],idle:["任务空闲 / 已结束",""],stopped:["任务已停止","bad"],error:["任务异常","bad"],not_loaded:["启动参数未加载",""],disabled:["未启用",""],unavailable:["初始化未成功","bad"]};
-let state={},busy=false,selected=null,edit=null,gridSig="",rowsSig="",refreshing=false,restartInstance=null,awaitRevision=null;
+let state={},busy=false,selected=null,edit=null,gridSig="",rowsSig="",refreshing=false,restartInstance=null,restartAt=0,awaitRevision=null;
 const enabledRows=key=>key==="emby"||key==="subsonic"?(state.settings?.[key]||[]):(state.settings?.telegram||[]);
 function configuredCount(key){
   if(key==="notifier")return state.settings?.notifier?.enabled?1:0;
@@ -166,7 +166,7 @@ async function refresh(){
       if(state.applied){restartInstance=null;toast("新运行进程已确认配置");}
       else if(state.error&&!state.restart_required){restartInstance=null;toast(state.error,true);}
     }
-    if(restartInstance&&!state.process_running&&!state.online){restartInstance=null;toast("运行进程未启动，请查看运行日志",true);}
+    if(restartInstance&&((!state.process_running&&!state.online)||Date.now()-restartAt>60000)){restartInstance=null;toast("未收到新进程确认，请查看运行日志",true);}
     if(awaitRevision&&state.desired===awaitRevision&&(state.restart_required||state.applied||state.error)){
       awaitRevision=null;if(state.applied)toast("配置已生效");
     }
@@ -179,6 +179,6 @@ $("edit-close").onclick=$("edit-cancel").onclick=()=>closeDialog($("edit-dialog"
 $("edit-dialog").addEventListener("close",()=>{$("edit-fields").replaceChildren();edit=null;});
 $("add-media").onclick=()=>openEditor(selected,null,true);
 $("restore").onclick=async()=>{if(busy||!confirm("恢复上次运行进程已确认的配置？未生效的修改将被覆盖。"))return;busy=true;draw();try{const r=await api("/config/restore",{revision:state.desired});awaitRevision=r.revision;toast("已恢复配置，等待运行进程确认");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
-$("restart").onclick=async()=>{if(busy||!confirm("将重启 Embykeeper 运行进程，正在执行的任务可能中断。确认继续？"))return;busy=true;draw();try{const r=await api("/modules/restart",{revision:state.desired,confirmed:true});restartInstance=r.instance;toast("重启请求已执行，等待配置确认");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
+$("restart").onclick=async()=>{if(busy||!confirm("将重启 Embykeeper 运行进程，正在执行的任务可能中断。确认继续？"))return;busy=true;draw();try{const r=await api("/modules/restart",{revision:state.desired,confirmed:true});restartInstance=r.instance;restartAt=Date.now();toast("重启请求已执行，等待配置确认");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
 poll(refresh);
 })();

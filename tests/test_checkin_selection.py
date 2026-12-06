@@ -24,3 +24,16 @@ def test_real_adapter_add_and_remove():
 
 def test_invalid_adapter_does_not_resolve():
     assert "error" in selection(["bibi"], "no_such_site_123456", True)
+
+
+def test_bulk_selection_is_atomic():
+    result = subprocess.run(
+        [sys.executable, "-m", "embykeeper.telegram.checkin_selection"],
+        input=json.dumps({"names": ["bibi"], "changes": [
+            {"site": "bibi", "enabled": False},
+            {"site": "cc", "enabled": True},
+        ]}),
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {"selected": ["cc"]}

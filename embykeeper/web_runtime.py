@@ -143,6 +143,8 @@ async def publish_worker_status(cfg, tasks, notifier, root):
             and checkin.get("revision") == cfg.file_revision
             and not checkin.get("error")
         )
+        checkin_error = checkin.get("error") if checkin_loaded and checkin.get("instance") == instance else None
+        error = cfg.file_error or checkin_error
         try:
             path = cfg._conf_file
             if ack and not cfg.file_error and cfg.file_revision and cfg.file_revision != last_good_revision and path:
@@ -153,7 +155,7 @@ async def publish_worker_status(cfg, tasks, notifier, root):
             write_json(root / "worker.json", {
                 "instance": instance, "pid": os.getpid(),
                 "at": datetime.now().isoformat(), "revision": cfg.file_revision,
-                "requested": cfg.file_requested_revision, "error": cfg.file_error,
+                "requested": cfg.file_requested_revision, "error": error,
                 "restart_required": cfg.file_error == RESTART_REQUIRED,
                 "modules": states, "ack": ack and not cfg.file_error,
             })

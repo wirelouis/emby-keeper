@@ -9,7 +9,7 @@ const success=x=>["SUCCESS","NONEED"].includes(x?.status);
 const failure=x=>["FAIL","ERROR"].includes(x?.status);
 const key=r=>[r.account,r.site,r.variant].join("|");
 const today=()=> (state.at||"").slice(0,10);
-const last=r=>(r.history||[]).slice(-1)[0];
+const last=r=>(r?.history||[]).slice(-1)[0];
 const rows=()=> (state.sites||[]).filter(r=>r.account===$("account").value);
 const canEdit=()=> !!(state.applied&&$("account").value&&!busy&&!pending);
 const say=(message,bad=false)=>{$("notice").textContent=message;toast(message,bad);};
@@ -182,7 +182,7 @@ async function refresh(){
     state=await api("/checkins/status");
     if(pending){
       if(state.desired===pending.revision&&state.applied){
-        undo=pending.isUndo?null:{account:pending.account,changes:pending.changes.map(x=>({site:x.site,enabled:!x.enabled}))};
+        undo=pending.isUndo?null:{account:pending.account,revision:pending.revision,changes:pending.changes.map(x=>({site:x.site,enabled:!x.enabled}))};
         pending=null;say("签到配置已生效");
       }else if(state.desired===pending.revision&&state.requested===pending.revision&&state.error){
         say("未生效："+state.error,true);pending=null;
@@ -190,6 +190,7 @@ async function refresh(){
         say("配置已被其他操作修改，请重新检查",true);pending=null;undo=null;
       }else if(Date.now()-pending.at>35000){say("尚未收到生效确认，请检查运行状态",true);pending=null;}
     }
+    if(undo&&state.desired!==undo.revision)undo=null;
     for(const [k,c] of commands){
       const r=(state.sites||[]).find(x=>key(x)===k), ack=state.commands?.[c.id];
       if(ack==="unavailable"){say(c.site+" · 签到请求未执行",true);commands.delete(k);}

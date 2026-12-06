@@ -68,6 +68,7 @@ if len(sys.argv) > 3 and sys.argv[3] == "--after-restart":
 state = until(lambda: ready(count=0))
 assert len(state["accounts"]) == 1
 assert "bibi" in state["catalog"] and "cc" in state["catalog"]
+assert until(lambda: req("/modules/status").get("applied"))
 pid = state["pid"]
 account = state["accounts"][0]["id"]
 new = change("bibi", True, state)

@@ -405,7 +405,6 @@ async def main(
     if web_runtime_dir:
         from .web_runtime import validate_hot_change, publish_worker_status
 
-        config.on_validate(lambda candidate: validate_hot_change(config, candidate))
 
     config.on_change(
         "proxy", lambda x, y: logger.bind(scheme="config").warning("修改代理设置后, 可能需要重启程序以生效.")
@@ -495,6 +494,8 @@ async def main(
             from .telegram.checkin_main import CheckinerManager
 
             checkin_man = CheckinerManager()
+        if web_runtime_dir:
+            config.on_validate(lambda candidate: validate_hot_change(config, candidate))
 
         monitor_man = None
         if monitor:

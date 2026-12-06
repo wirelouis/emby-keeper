@@ -671,7 +671,7 @@ def resize(data):
 
 
 @socketio.on("connect", namespace="/pty")
-def handle_connect():
+def handle_connect(auth=None):
     if not is_authenticated():
         return False
     logger.debug(f"Console connected from {request.sid}")

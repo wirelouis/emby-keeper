@@ -31,11 +31,11 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
         run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
-      - run: node --check embykeeperweb/templates/assets/js/checkins.js && node --check embykeeperweb/templates/assets/js/config.js
+      - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config}.js; do node --check "$f"; done
 
   docker-smoke:
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +48,13 @@ jobs:
           tags: embykeeper:smoke
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install browser for interaction tests
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
       - name: Test local Docker console
         env:
           SMOKE_WEBPASS: test-only-ci-password
@@ -69,6 +76,7 @@ jobs:
           python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json"
           docker restart ek-smoke
           python tests/docker_smoke.py http://127.0.0.1:18180 "$data/smoke-snapshot.json" --after-restart
+          python tests/browser_smoke.py http://127.0.0.1:18180
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
