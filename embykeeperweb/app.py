@@ -440,6 +440,22 @@ def modules_change():
                     if not isinstance(body["immediately"], bool):
                         raise ValueError("通知设置无效")
                     doc["notifier"]["immediately"] = body["immediately"]
+                if "method" in body:
+                    if body["method"] not in ("telegram", "apprise"):
+                        raise ValueError("通知方式无效")
+                    doc["notifier"]["method"] = body["method"]
+                if "account" in body:
+                    index = body["account"]
+                    if type(index) is not int or index < 1 or index > len(cfg.telegram.account or []):
+                        raise ValueError("通知账号无效")
+                    doc["notifier"]["account"] = index
+                if body.get("apprise_uri"):
+                    uri = body["apprise_uri"]
+                    if not isinstance(uri, str) or len(uri) > 4096 or "://" not in uri:
+                        raise ValueError("通知地址无效")
+                    doc["notifier"]["apprise_uri"] = uri
+                if enabled and doc["notifier"].get("method") == "apprise" and not doc["notifier"].get("apprise_uri"):
+                    raise ValueError("请设置 Apprise URI")
             else:
                 index = body.get("index")
                 if type(index) is not int or index < 0:
@@ -486,6 +502,69 @@ def modules_change():
     except Exception as exc:
         logger.warning("模块配置修改失败: {}", type(exc).__name__)
         return jsonify({"error": "无法保存模块配置"}), 400
+
+
+@bp.route("/modules/media", methods=["POST"])
+@login_required
+def modules_media():
+    local = app.config.get("local_config")
+    body = request.get_json(silent=True) or {}
+    if not local or not isinstance(body, dict):
+        return jsonify({"error": "当前部署方式不支持"}), 409
+    module, op = body.get("module"), body.get("operation")
+    if module not in ("emby", "subsonic") or op not in ("add", "remove"):
+        return jsonify({"error": "操作无效"}), 400
+    try:
+        with app.config["lock"]:
+            raw = local.read_bytes()
+            if revision(raw) != body.get("revision"):
+                return jsonify({"error": "配置已变化，请刷新后重试"}), 409
+            doc = tomlkit.parse(raw.decode("utf-8"))
+            if module not in doc:
+                doc[module] = tomlkit.table()
+            section = doc[module]
+            if isinstance(section, list):
+                accounts = section
+            else:
+                if "account" not in section:
+                    section["account"] = tomlkit.aot()
+                accounts = section["account"]
+            if op == "remove":
+                index = body.get("index")
+                if type(index) is not int or not 0 <= index < len(accounts):
+                    raise ValueError("账号不存在")
+                del accounts[index]
+                if not accounts:
+                    if isinstance(section, list):
+                        doc[module] = tomlkit.table()
+                        doc[module]["account"] = []
+                    else:
+                        section["account"] = []
+            else:
+                row = tomlkit.table()
+                for key in ("url", "username", "password"):
+                    value = body.get(key)
+                    if not isinstance(value, str) or not value.strip() or len(value) > 4096:
+                        raise ValueError("请填写服务器、账号和密码")
+                    row[key] = value
+                if body.get("name"):
+                    if not isinstance(body["name"], str) or len(body["name"]) > 120:
+                        raise ValueError("名称无效")
+                    row["name"] = body["name"]
+                row["enabled"] = True
+                for key, validator in (("time_range", validate_time_range), ("interval_days", validate_interval)):
+                    value = body.get(key, "")
+                    validator(value)
+                    if value:
+                        row[key] = value
+                accounts.append(row)
+            data = tomlkit.dumps(doc).encode("utf-8")
+            Config.model_validate(tomllib.loads(data.decode("utf-8")))
+            atomic_write(local, data)
+            return jsonify({"saved": True, "revision": revision(data)})
+    except Exception as exc:
+        logger.warning("媒体账号修改失败: {}", type(exc).__name__)
+        return jsonify({"error": "媒体账号设置无效，请检查地址、账号和执行时间"}), 400
 
 
 @bp.route("/config/restore", methods=["POST"])

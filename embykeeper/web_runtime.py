@@ -84,6 +84,8 @@ def module_summary(cfg):
         "enabled": bool(n and n.enabled),
         "method": n.method if n else "telegram",
         "immediately": bool(n and n.immediately),
+        "has_apprise_uri": bool(n and n.apprise_uri),
+        "account": (n.account if isinstance(n.account, int) else next((i+1 for i, a in enumerate(accounts) if a.phone == n.account), None)) if n else 1,
     }}
 
 
