@@ -41,7 +41,10 @@ jobs:
         run: python -m pytest tests -vv --durations=10 --timeout=60 --timeout-method=thread -o faulthandler_timeout=30
       - run: for f in embykeeperweb/templates/assets/js/{workspace,dashboard,checkins,config,console,login}.js; do node --check "$f"; done
       - name: Validate release scripts
-        run: bash -n scripts/ci-docker-smoke.sh scripts/publish-docker-manifest.sh && sh -n scripts/build-web-assets.sh
+        run: |
+          bash -n scripts/ci-docker-smoke.sh
+          bash -n scripts/publish-docker-manifest.sh
+          sh -n scripts/build-web-assets.sh
 
   # Only a main release does expensive work. PRs (including external forks)
   # run tests without writing packages, creating candidates or exporting caches.

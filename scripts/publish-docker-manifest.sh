@@ -13,8 +13,13 @@ ensure_current_main() {
   local current
   current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
   if [[ "$current" != "$sha" ]]; then
-    echo "Main advanced to $current; refusing to replace latest with superseded commit $sha." >&2
-    exit 1
+    # A docs-only commit deliberately does not start an image workflow.
+    # Permit it only when all release-relevant tracked files are identical.
+    git fetch --no-tags --depth=1 origin "$current"
+    if ! git diff --quiet "$sha" "$current" -- . ':(exclude)docs/**' ':(exclude).github/workflows/docs.yml'; then
+      echo "Main advanced to $current; refusing to replace latest with superseded commit $sha." >&2
+      exit 1
+    fi
   fi
 }
 # A BuildKit candidate may be a manifest or a single-platform OCI index with
