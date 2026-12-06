@@ -18,7 +18,7 @@ const tell=(title,detail,tone="")=>status(null,title,detail,tone);
 function onEdit(){
   if(!busy&&ready){
     if(awaiting){generation++;awaiting=false;}
-    tell(dirty()?"有未保存的修改":"配置与已保存版本一致",dirty()?"保存后才会更新运行配置。":"如需确认运行状态，请查看概览。",dirty()?"wait":"good");
+    tell(dirty()?"未保存":"配置已保存",dirty()?"点击「保存」提交修改。":"前往概览查看生效状态。",dirty()?"wait":"good");
   }
   draw();
 }
@@ -37,7 +37,7 @@ async function request(path,body){
     const opts={cache:"no-store",signal:ctrl.signal};
     if(body!==undefined)Object.assign(opts,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const response=await fetch(prefix+path,opts);
-    if(response.redirected||response.status===401)throw new Error("登录已失效，请重新登录");
+    if(response.redirected||response.status===401)throw new Error("登录已过期，请重新登录");
     const type=response.headers.get("content-type")||"";
     const data=type.includes("application/json")?await response.json():await response.text();
     return {response,data};
@@ -47,34 +47,34 @@ async function request(path,body){
   }finally{clearTimeout(timer);}
 }
 function discard(){
-  return !dirty()||confirm("当前有未保存的修改，确定放弃？");
+  return !dirty()||confirm("当前未保存，确定放弃？");
 }
 async function load(first=false){
   if(busy||(!first&&!discard()))return;
   generation++;awaiting=false;busy=true;draw();
-  tell("正在读取配置","从服务器加载当前保存的配置。","wait");
+  tell("正在加载配置","正在读取 config.toml…","wait");
   try{
     const {response,data}=await request("/config/current");
     if(response.ok&&typeof data==="string"){
       revision=response.headers.get("X-Config-Revision");
       original=data;ready=true;setValue(data);
-      tell("配置已加载","修改后点击「保存配置」应用。","good");
+      tell("配置已加载","修改后点击「保存」。","good");
     }else if((response.status===404||response.status===400)&&document.documentElement.dataset.local!=="true"){
       revision=null;original="";ready=true;setValue("");
-      tell("尚无有效配置","可加载示例配置后再填写账号信息。","wait");
-    }else throw new Error("无法读取当前配置，请重新加载");
+      tell("还没有有效配置","点击「加载示例」，填写账号信息后保存。","wait");
+    }else throw new Error("无法读取配置，请重试");
   }catch(err){tell("读取失败",err.message,"bad");toast(err.message,true);}
   finally{busy=false;draw();if(editor)editor.refresh();}
 }
 async function example(){
   if(busy||!ready)return;
-  if((dirty()||value().trim())&&!confirm("加载示例会替换编辑区内容，不会直接保存。确定继续？"))return;
+  if((dirty()||value().trim())&&!confirm("加载示例将覆盖编辑区内容，但不会保存。确定继续？"))return;
   generation++;awaiting=false;busy=true;draw();
   try{
     const {response,data}=await request("/config/example");
     if(!response.ok||typeof data!=="string")throw new Error("无法加载示例配置");
     setValue(data);
-    tell("示例已加载","请填写实际配置，确认后再保存。","wait");
+    tell("示例已加载","填写实际账号和参数后保存。","wait");
   }catch(err){tell("加载失败",err.message,"bad");toast(err.message,true);}
   finally{busy=false;draw();}
 }
@@ -88,42 +88,42 @@ async function confirmRevision(expected,token){
       if(token!==generation)return;
       if(!response.ok)break;
       if(data.desired!==expected){
-        tell("配置已被修改","其他页面或会话保存了新配置，请重新加载。","wait");awaiting=false;return;
+        tell("配置已被修改","配置已在其他页面更新，请重新读取。","wait");awaiting=false;return;
       }
       if(data.applied){
-        tell("配置已生效","运行进程已确认当前保存的配置。","good");toast("配置已生效");awaiting=false;return;
+        tell("配置已生效","已加载最新设置。","good");toast("配置已生效");awaiting=false;return;
       }
       if(data.requested===expected&&data.restart_required){
-        tell("配置已保存，等待重启","请前往概览页，确认重启运行进程后应用。","wait");awaiting=false;return;
+        tell("已保存，待重启","前往概览，点击「重启服务」。","wait");awaiting=false;return;
       }
       if(data.requested===expected&&data.error){
         tell("配置未生效",data.error,"bad");awaiting=false;return;
       }
     }catch(_){break;}
   }
-  if(token===generation){awaiting=false;tell("配置已保存","尚未收到运行进程确认，请在概览页查看。","wait");}
+  if(token===generation){awaiting=false;tell("配置已保存","暂未确认生效，请前往概览查看。","wait");}
 }
 async function save(){
   if(busy||!ready||!dirty())return;
   const draft=value(),token=++generation;awaiting=false;busy=true;draw();
-  tell("正在保存配置","正在校验 TOML 格式。","wait");
+  tell("正在保存","正在检查配置格式…","wait");
   try{
     const {response,data}=await request("/config/save",{config:draft,revision});
     if(!response.ok){
-      if(response.status===409)throw new Error("配置已被其他操作修改，请重新加载后再保存");
-      throw new Error(data?.error||"配置格式或字段无效");
+      if(response.status===409)throw new Error("配置已更新，请重新读取后再保存");
+      throw new Error(data?.error||"配置有误，请检查参数和格式");
     }
     original=draft;
     if(data&&data.saved){
       revision=data.revision;
-      tell("配置已保存","正在等待运行进程确认…","wait");
+      tell("配置已保存","正在应用配置…","wait");
       confirmRevision(revision,token);
     }else{
-      tell("配置已保存","托管模式可能需要重启或更新环境变量。","good");
+      tell("配置已保存","托管部署可能需要更新环境变量或重启。","good");
       const encoded=typeof data==="string"&&data.length>0?data:"";
       $("cloud-description").textContent=encoded?
-        "已保存到当前 Web 会话。请同步更新部署环境变量，确保配置持久化。":
-        "已写入托管配置。请在运行日志中确认是否需要重启或登录账号。";
+        "已保存到当前会话。请更新部署环境变量，避免重建后丢失。":
+        "已保存配置。请查看日志，确认是否需要重启或登录。";
       $("cloud-export").hidden=!encoded;
       $("cloud-value").value=encoded;
       dialog.showModal();
@@ -141,7 +141,7 @@ $("copy-config").onclick=async()=>{
   try{
     if(!navigator.clipboard)throw Error("clipboard unavailable");
     await navigator.clipboard.writeText(text);toast("已复制 EK_CONFIG");
-  }catch(_){$("cloud-value").focus();$("cloud-value").select();toast("请手动复制选中的配置");}
+  }catch(_){$("cloud-value").focus();$("cloud-value").select();toast("已选中配置，请手动复制");}
 };
 window.addEventListener("beforeunload",e=>{if(dirty()){e.preventDefault();e.returnValue="";}});
 document.addEventListener("keydown",e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();save();}});
