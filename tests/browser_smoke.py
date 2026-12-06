@@ -54,6 +54,30 @@ with sync_playwright() as p:
     expect(page.locator("#total")).to_have_text("2", timeout=60000)
     expect(page.locator("#status-title")).to_have_text("当前签到配置已生效")
     page.screenshot(path=str(artifacts / "checkins-light.png"), full_page=True)
+    # Edit exactly one enabled site, verify its advanced config and same worker PID.
+    state = page.request.get(base + "/checkins/status").json()
+    site_pid = state["pid"]
+    page.get_by_role("button", name="编辑 bibi", exact=True).click()
+    expect(page.locator("#site-editor-dialog")).to_be_visible()
+    expect(page.locator("#site-editor-path")).to_contain_text("bibi")
+    expect(page.locator("#site-editor-message")).to_contain_text("全局站点参数")
+    page.locator("#site-field-time_range").fill("23:59")
+    page.locator("#site-field-interval_days").fill("2")
+    page.locator("#site-editor-save").click()
+    expect(page.locator("#site-editor-dialog")).not_to_be_visible()
+    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
+    import tomllib
+    raw = page.request.get(base + "/config/current").json()
+    assert tomllib.loads(raw)["checkiner"]["bibi"] == {"interval_days": 2, "time_range": "23:59"}
+    assert page.request.get(base + "/checkins/status").json()["pid"] == site_pid
+    # Reopening the editor sees the same persisted settings; clearing restores inheritance.
+    page.get_by_role("button", name="编辑 bibi", exact=True).click()
+    expect(page.locator("#site-field-time_range")).to_have_value("23:59")
+    page.locator("#site-field-time_range").fill("")
+    page.locator("#site-field-interval_days").fill("")
+    page.locator("#site-editor-save").click()
+    expect(page.locator("#site-editor-dialog")).not_to_be_visible()
+    expect(page.locator("#status-title")).to_have_text("当前签到配置已生效", timeout=60000)
     # Polling must not recreate focused controls.
     page.locator("#search").fill("bibi")
     page.locator("#search").focus()
@@ -94,11 +118,42 @@ with sync_playwright() as p:
     page.locator("#edit-save").click()
     expect(page.locator("#status-title")).to_have_text("配置已保存，等待应用", timeout=60000)
     expect(page.locator("#module-rows")).to_contain_text("CI dummy")
+    # Existing media site is editable without exposing its stored password.
+    page.locator("#module-rows").get_by_role("button", name="编辑", exact=True).click()
+    expect(page.locator("#site-field-name")).to_have_value("CI dummy")
+    expect(page.locator("#site-field-password")).to_have_value("")
+    page.locator("#site-field-name").fill("CI edited")
+    page.locator("#site-field-username").fill("ci-new-user")
+    page.locator("#site-field-time").fill("[120, 240]")
+    page.locator("#site-editor-save").click()
+    expect(page.locator("#site-editor-dialog")).not_to_be_visible()
+    expect(page.locator("#module-rows")).to_contain_text("CI edited")
+    raw = page.request.get(base + "/config/current").json()
+    edited = tomllib.loads(raw)["emby"]["account"][0]
+    assert edited["username"] == "ci-new-user" and edited["password"] == "ci-only-secret"
+    assert edited["time"] == [120, 240]
+    # Each Telegram service exposes a separate site catalog, even with the feature disabled.
+    monitor = page.locator(".module-card").filter(has=page.get_by_role("heading", name="群组监控", exact=True))
+    monitor.get_by_role("button", name="管理设置").click()
+    page.locator("#module-rows").get_by_role("button", name="站点配置").click()
+    expect(page.locator("#service-sites-dialog")).to_be_visible()
+    page.locator("#service-sites-all").check()
+    page.locator("#service-sites-search").fill("pornfans_answer")
+    page.locator("#service-sites-list").get_by_role("button", name="编辑 pornfans_answer", exact=True).click()
+    expect(page.locator("#site-editor-path")).to_contain_text("pornfans_answer")
+    page.locator("#site-field-only_history").select_option("true")
+    page.locator("#site-editor-save").click()
+    expect(page.locator("#site-editor-dialog")).not_to_be_visible()
+    raw = page.request.get(base + "/config/current").json()
+    assert tomllib.loads(raw)["monitor"]["pornfans_answer"]["only_history"] is True
+    page.locator("#service-sites-close").click()
+    media.get_by_role("button", name="管理设置").click()
+    expect(page.locator("#module-rows")).to_contain_text("CI edited")
     # Restore must keep original process and discard staged non-checkin changes.
     page.on("dialog", lambda dialog: dialog.accept())
     page.locator("#restore").click()
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
-    expect(page.locator("#module-rows")).not_to_contain_text("CI dummy")
+    expect(page.locator("#module-rows")).not_to_contain_text("CI edited")
     # Verify the unified shell and actual CodeMirror editor on the same running worker.
     state = page.request.get(base + "/modules/status").json()
     pid = state["pid"]

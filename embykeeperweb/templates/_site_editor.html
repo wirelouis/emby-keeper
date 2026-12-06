@@ -1,0 +1,28 @@
+
+<dialog id="site-editor-dialog" class="site-editor-dialog" aria-labelledby="site-editor-title">
+  <div class="dialog-head"><div><h2 id="site-editor-title">编辑配置</h2><p class="muted" id="site-editor-path"></p></div><button type="button" class="btn ghost" id="site-editor-close">关闭</button></div>
+  <form id="site-editor-form" style="display:contents">
+    <div class="dialog-body">
+      <div id="site-editor-message" class="section-note" role="status"></div>
+      <div id="site-editor-fields" class="form-stack"></div>
+      <details id="site-extra-details" class="template-details" hidden>
+        <summary>自定义参数（TOML）</summary>
+        <label class="field"><span>仅编辑当前站点表格中的其他字段</span><textarea id="site-editor-extra" class="site-toml" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="自定义 TOML 参数"></textarea></label>
+        <p class="hint">直接输入 key = value。不要添加模块或站点表头；子表可使用相对名称。常用字段请在上方表单修改。删除字段将移除该项配置。</p>
+      </details>
+      <p class="hint" id="site-editor-hint" hidden></p>
+      <p id="site-editor-error" class="editor-error" role="alert" hidden></p>
+    </div>
+    <div class="dialog-foot"><span class="muted">直接保存到 config.toml</span><div class="actions"><button type="button" class="btn" id="site-editor-cancel">取消</button><button type="submit" class="btn primary" id="site-editor-save" disabled>保存配置</button></div></div>
+  </form>
+</dialog>
+<dialog id="service-sites-dialog" class="site-editor-dialog" aria-labelledby="service-sites-title">
+  <div class="dialog-head"><div><h2 id="service-sites-title">站点配置</h2><p class="muted" id="service-sites-subtitle"></p></div><button type="button" class="btn ghost" id="service-sites-close">关闭</button></div>
+  <div class="dialog-body">
+    <div id="service-sites-message" class="section-note" role="status">正在读取站点…</div>
+    <input class="input" id="service-sites-search" type="search" placeholder="搜索站点代码或名称" aria-label="搜索服务站点">
+    <label class="check-field site-filter"><input type="checkbox" id="service-sites-all"><span>显示全部可用站点</span></label>
+    <div id="service-sites-list" class="catalog-list"></div>
+  </div>
+  <div class="dialog-foot"><span class="muted">编辑参数不会改变站点启用范围</span><button class="btn" id="service-sites-done" type="button">完成</button></div>
+</dialog>

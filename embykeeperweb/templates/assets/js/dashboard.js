@@ -82,6 +82,17 @@ function drawGrid(){
   grid.replaceChildren(fragment);
   if(focused)grid.querySelector('button[data-module="'+focused+'"],a[data-module="'+focused+'"]')?.focus({preventScroll:true});
 }
+function savedSite(result){
+  if(result.changed){awaitRevision=result.revision;refresh();}
+}
+function configureSite(module,row){
+  if(!settingsReady())return;
+  SiteEditor.open({module,index:row?.index,revision:state.desired},row?.name||meta[module].name,savedSite);
+}
+function configureSiteList(module,row){
+  if(!settingsReady())return;
+  SiteEditor.openList({module,account:row.id,revision:state.desired},meta[module].name+" · "+row.name,savedSite);
+}
 function drawRows(){
   $("module-panel").hidden=!selected||!state.settings;
   if($("module-panel").hidden)return;
@@ -95,7 +106,7 @@ function drawRows(){
   if(selected==="notifier"){
     const row=el("div","settings-row"),left=el("div"),actions=el("div","actions");
     left.append(el("h3","",data.enabled?"通知已启用":"通知已停用"),el("p","muted",data.method==="apprise"?"Apprise · "+(data.has_apprise_uri?"已配置地址":"未配置地址"):"Telegram · "+(data.immediately?"即时通知":"汇总通知")));
-    const b=button("编辑",()=>openEditor("notifier",data),"btn small");b.disabled=!settingsReady();actions.append(b);row.append(left,actions);container.append(row);return;
+    const b=button("编辑",()=>configureSite("notifier",data),"btn small");b.disabled=!settingsReady();actions.append(b);row.append(left,actions);container.append(row);return;
   }
   for(const r of data){
     const feature=media?r:r.features[selected];
@@ -106,7 +117,11 @@ function drawRows(){
     if(media)desc+=" · "+(r.interval_days||r.default_interval_days||"默认间隔")+" 天 · "+(r.time_range||r.default_time_range||"默认时间");
     else desc+=" · "+(feature?.sites?.length?feature.sites.join(", "):feature?.inherited?.length?"继承："+feature.inherited.join(", "):"使用原有默认站点规则");
     left.append(el("h3","",r.name),el("p","muted",desc));
-    const b=button("编辑",()=>openEditor(selected,r),"btn small");b.disabled=!settingsReady();actions.append(b);
+    const b=button(media?"编辑":"账号设置",()=>media?configureSite(selected,r):openEditor(selected,r),"btn small");b.disabled=!settingsReady();actions.append(b);
+    if(!media){
+      const sites=button("站点配置",()=>configureSiteList(selected,r),"btn small");
+      sites.disabled=!settingsReady();actions.append(sites);
+    }
     if(media){
       const remove=button("移除",()=>removeMedia(selected,r),"btn small danger");remove.disabled=!settingsReady();actions.append(remove);
     }
@@ -142,7 +157,7 @@ function openEditor(module,r,adding=false){
     const grid=el("div","form-two");
     grid.append(field("保活间隔（天）","edit-interval",r?.interval_days||"",r?.default_interval_days||"留空使用全局设置").wrap,
       field("执行时间","edit-time",r?.time_range||"",r?.default_time_range||"留空使用全局设置").wrap);
-    fields.append(grid);$("edit-hint").textContent+=" 间隔支持 1 或 <7,12>；时间支持 12:00 或 <11:00,23:00>。账号凭据修改请使用高级配置。";
+    fields.append(grid);$("edit-hint").textContent+=" 间隔支持 1 或 <7,12>；时间支持 12:00 或 <11:00,23:00>。其他参数可在站点编辑器中修改。";
   }else if(module==="notifier"){
     fields.append(selector("通知方式","notify-method",[["telegram","Telegram"],["apprise","Apprise"]],r.method||"telegram"));
     const accountOptions=[["","保持现有配置"],...(state.settings.telegram||[]).map((a,i)=>[String(i+1),a.name])];
@@ -152,7 +167,7 @@ function openEditor(module,r,adding=false){
   }else{
     const box=el("label","field"),t=el("textarea");t.id="edit-sites";t.value=(r.features[module].sites||[]).join("\n");
     t.placeholder="留空继承全局或默认站点，每行一个站点代码";box.append(el("span","","站点列表"),t);fields.append(box);
-    $("edit-hint").textContent+=" 站点代码及特殊参数沿用原有配置语法，详细站点参数请使用高级配置。";
+    $("edit-hint").textContent+=" 站点选择规则沿用原有配置语法，单个站点参数请使用「站点配置」。";
   }
   $("edit-dialog").showModal();
 }
