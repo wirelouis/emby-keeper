@@ -517,9 +517,9 @@ async def main(
 
         emby_man = None
         if emby:
-            from .emby.main import EmbyManager
+            from .emby.main import EmbyManager, HotEmbyManager
 
-            emby_man = EmbyManager()
+            emby_man = HotEmbyManager() if web_runtime_dir and not once else EmbyManager()
 
         subsonic_man = None
         if subsonic:
@@ -530,6 +530,11 @@ async def main(
         pool = AsyncTaskPool()
         module_tasks = {}
         streams = None
+        notifier_man = None
+        if web_runtime_dir and not once:
+            from .notify import HotNotifierManager
+
+            notifier_man = HotNotifierManager()
 
         if registrar_bot:
             logger.info(f"开始快速注册 @{registrar_bot}")
@@ -548,7 +553,9 @@ async def main(
                 pool.add(subsonic_man.run_all(instant=True), "Subsonic 保活")
             await pool.wait()
             logger.debug("启动时立刻执行签到和保活: 已完成.")
-        if (not once) or config.noexit:
+        if notifier_man:
+            module_tasks["notifier"] = pool.add(notifier_man.run(), "消息通知")
+        elif (not once) or config.noexit:
             from .notify import start_notifier
 
             streams = await start_notifier()
@@ -566,8 +573,9 @@ async def main(
             if subsonic_man:
                 module_tasks["subsonic"] = pool.add(subsonic_man.schedule_all(), "Subsonic 保活")
         if web_runtime_dir and not once:
-            notifier_state = ("active" if streams else "unavailable") if config.notifier and config.notifier.enabled else "disabled"
-            pool.add(publish_worker_status(config, module_tasks, notifier_state, web_runtime_dir), "Web 运行状态")
+            notifier_state = notifier_man or (("active" if streams else "unavailable") if config.notifier and config.notifier.enabled else "disabled")
+            pool.add(publish_worker_status(config, module_tasks, notifier_state, web_runtime_dir,
+                                           emby_manager=emby_man), "Web 运行状态")
         if config.noexit:
             logger.info("处于长期监控模式, 当没有账号时将继续监控等待新配置.")
             pool.add(asyncio.Event().wait(), "账号配置文件监控")
