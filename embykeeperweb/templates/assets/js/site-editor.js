@@ -23,7 +23,7 @@
     control.value=f.value;
     wrap.append(label,control);
     if(f.kind==="secret"&&f.present)wrap.append(el("span","hint","已设置，留空不修改"));
-    else if(f.hint&&f.kind==="bool")wrap.append(el("span","hint",f.hint));
+    else if(f.hint&&["bool","bot"].includes(f.kind))wrap.append(el("span","hint",f.hint));
     return wrap;
   }
   function dirty(){
@@ -57,13 +57,13 @@
       active.view=view;active.target.revision=view.revision;
       $("site-editor-path").textContent=view.path;
       const shared=view.scope==="shared"&&["checkiner","monitor","messager","registrar"].includes(target.module);
-      $("site-editor-message").textContent=shared?"全局站点参数 · 使用此配置的账号都会受到影响":target.module==="notifier"?"全局通知配置":"当前账号的独立配置";
+      $("site-editor-message").textContent=target.module==="checkiner_global"?"全局默认设置 · 独立账号配置与站点专属时间、间隔优先":shared?"全局站点参数 · 使用此配置的账号都会受到影响":target.module==="notifier"?"全局通知配置":"当前账号的独立配置";
       $("site-editor-fields").append(...view.fields.map(showField));
       $("site-editor-extra").value=view.extra;
-      $("site-extra-details").hidden=false;
+      $("site-extra-details").hidden=view.allow_extra===false;
       $("site-extra-details").open=!view.fields.length;
       $("site-editor-hint").hidden=false;
-      $("site-editor-hint").textContent=target.module==="checkiner"?"保存后自动同步签到配置；运行进程会确认是否生效。留空的时间或间隔继承当前配置范围的默认值。":["emby","notifier"].includes(target.module)?"保存后自动应用，无需重启；运行进程会确认是否生效。留空的非必填字段使用原有默认设置。":"保存后按概览页提示重启运行进程。留空的非必填字段将使用原有默认设置。";
+      $("site-editor-hint").textContent=target.module==="checkiner_global"?"保存后热更新使用全局设置的签到任务。留空恢复程序默认值；随机延迟以分钟计。已有账号独立配置不受影响。":target.module==="checkiner"?"保存后自动同步签到配置；运行进程会确认是否生效。留空的 Bot 用户名恢复内置目标，时间或间隔继承当前配置范围的默认值。":["emby","notifier"].includes(target.module)?"保存后自动应用，无需重启；运行进程会确认是否生效。留空的非必填字段使用原有默认设置。":"保存后按概览页提示重启运行进程。留空的非必填字段将使用原有默认设置。";
       updateSave();
     }catch(e){
       if(active?.id===id){$("site-editor-message").textContent="读取失败";setError(e.message);}
