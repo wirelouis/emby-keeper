@@ -274,10 +274,11 @@ def patch_value(table, key, value):
 
 
 def validate_target(module, values, changed, cfg):
-    if "interval_days" in changed and "interval_days" in values:
-        validate_interval(str(values["interval_days"]))
-    if "time_range" in changed and "time_range" in values:
-        validate_time_range(values["time_range"])
+    if module in ("checkiner", *MEDIA_MODULES):
+        if "interval_days" in changed and "interval_days" in values:
+            validate_interval(str(values["interval_days"]))
+        if "time_range" in changed and "time_range" in values:
+            validate_time_range(values["time_range"])
     if "possibility" in changed and "possibility" in values:
         value = values["possibility"]
         if type(value) not in (int, float) or not 0 <= value <= 1:
@@ -367,7 +368,7 @@ def apply_editor(raw, body):
     if not changed:
         return raw
     target, _, _, _, _ = select_target(doc, cfg, body, create=True)
-    for key in changed:
+    for key in sorted(changed):
         if key not in desired:
             target.pop(key, None)
         else:

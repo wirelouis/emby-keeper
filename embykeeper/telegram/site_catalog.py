@@ -22,7 +22,8 @@ async def resolve(payload):
     selected = {}
     for cls in classes:
         name = getattr(cls, "templ_name", None) or cls.__module__.rsplit(".", 1)[-1]
-        selected[name] = getattr(cls, "name", None) or name
+        display = getattr(cls, "name", None)
+        selected[name] = display if isinstance(display, str) and display else name
     catalog = sorted(set(get_names(module, allow_ignore=True)) | set(selected))
     return {"sites": [{"site": n, "name": selected.get(n, n), "selected": n in selected}
                       for n in catalog]}

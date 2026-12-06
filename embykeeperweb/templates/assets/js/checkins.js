@@ -11,18 +11,20 @@ const key=r=>[r.account,r.site,r.variant].join("|");
 const today=()=> (state.at||"").slice(0,10);
 const last=r=>(r?.history||[]).slice(-1)[0];
 const rows=()=> (state.sites||[]).filter(r=>r.account===$("account").value);
-const canEdit=()=> !!(state.applied&&$("account").value&&!busy&&!pending);
+const canEdit=()=> !!(state.applied&&state.accounts?.some(a=>a.id===$("account").value&&a.enabled)&&!busy&&!pending);
 const canConfigure=()=>!!(state.available&&state.desired&&$("account").value&&!busy&&!pending);
+function savedSite(result,target){
+  if(!result.changed)return;
+  undo=null;
+  if(state.applied){
+    pending={account:target.account,before:target.revision,revision:result.revision,changes:[],at:Date.now(),siteEdit:true};
+    $("notice").textContent="站点参数已写入配置，等待运行进程确认…";
+  }else $("notice").textContent="站点参数已保存，请检查运行状态";
+  render();refresh();
+}
 function editSite(site,name,account=$("account").value){
   if(!canConfigure())return;
-  SiteEditor.open({module:"checkiner",account,site,revision:state.desired},name,(result,target)=>{
-    if(result.changed){
-      undo=null;
-      pending={account:target.account,before:target.revision,revision:result.revision,changes:[],at:Date.now(),siteEdit:true};
-      $("notice").textContent="站点参数已写入配置，等待运行进程确认…";
-      render();refresh();
-    }
-  });
+  SiteEditor.open({module:"checkiner",account,site,revision:state.desired},name,savedSite);
 }
 const say=(message,bad=false)=>{$("notice").textContent=message;toast(message,bad);};
 function category(r){
@@ -50,9 +52,9 @@ function syncAccounts(){
   accountSig=sig;const old=$("account").value;
   $("account").replaceChildren();
   if(!items.length){const o=el("option","","未配置 Telegram 账号");o.value="";$("account").append(o);}
-  for(const a of items){const o=el("option","",a.name+(a.enabled?"":"（签到未启用）"));o.value=a.id;o.disabled=!a.enabled;$("account").append(o);}
-  if(items.some(a=>a.id===old&&a.enabled))$("account").value=old;
-  else $("account").value=items.find(a=>a.enabled)?.id||"";
+  for(const a of items){const o=el("option","",a.name+(a.enabled?"":"（签到未启用）"));o.value=a.id;$("account").append(o);}
+  if(items.some(a=>a.id===old))$("account").value=old;
+  else $("account").value=items.find(a=>a.enabled)?.id||items[0]?.id||"";
 }
 function makeRow(r){
   const node=el("article","task-row"), name=el("div","task-name"), title=el("strong"), code=el("div","task-code");
@@ -92,6 +94,7 @@ function updateRow(entry,r){
 }
 function render(){
   syncAccounts();setStatus();$("manage").disabled=!canEdit();
+  $("configure-sites").hidden=canEdit()||!canConfigure();
   $("undo").hidden=!undo||undo.account!==$("account").value;$("undo").disabled=!canEdit();
   const all=rows(), groups={success:0,failed:0,pending:0};
   all.forEach(r=>groups[category(r)]++);
@@ -229,6 +232,7 @@ async function refresh(){
   finally{refreshing=false;}
 }
 $("manage").onclick=openCatalog;
+$("configure-sites").onclick=()=>{if(canConfigure())SiteEditor.openList({module:"checkiner",account:$("account").value,revision:state.desired},"签到站点配置",savedSite);};
 $("account").onchange=()=>{filter="all";undo=null;render();};
 $("search").oninput=render;
 $("metrics").addEventListener("click",e=>{const b=e.target.closest("[data-filter]");if(b){filter=b.dataset.filter;render();}});

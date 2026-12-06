@@ -44,6 +44,11 @@ try:
     raise AssertionError("Unauthenticated config read succeeded")
 except HTTPError as exc:
     assert exc.code == 401
+try:
+    req("/sites/editor", {"module": "notifier", "revision": "fake"})
+    raise AssertionError("Unauthenticated site editor succeeded")
+except HTTPError as exc:
+    assert exc.code == 401
 req("/login", {"password": password}, form=True)
 def ready(expected=None, count=None):
     s = req("/checkins/status")
@@ -89,6 +94,30 @@ assert req("/checkins/status")["desired"] == state["desired"], "Invalid site cha
 new = change("cc", False, state)
 state = until(lambda: ready(new["revision"], 1))
 assert state["pid"] == pid and state["sites"][0]["next"] == old
+# Both architectures verify the real site API, persisted TOML and conflict protection.
+import tomllib
+site_request = {"module": "checkiner", "account": account, "site": "bibi", "revision": state["desired"]}
+view = req("/sites/editor", site_request)
+assert view["scope"] == "shared"
+assert "bibi" in view["path"]
+saved = req("/sites/save", {**site_request, "updates": {"interval_days": "2"}})
+assert saved["changed"]
+state = until(lambda: ready(saved["revision"], 1))
+assert state["pid"] == pid
+assert tomllib.loads(req("/config/current"))["checkiner"]["bibi"]["interval_days"] == 2
+try:
+    req("/sites/save", {**site_request, "updates": {"interval_days": "3"}})
+    raise AssertionError("Stale site revision accepted")
+except HTTPError as exc:
+    assert exc.code == 409
+try:
+    req("/sites/save", {**site_request, "revision": state["desired"], "updates": {"interval_days": "0"}})
+    raise AssertionError("Invalid site schedule accepted")
+except HTTPError as exc:
+    assert exc.code == 400
+assert req("/checkins/status")["desired"] == state["desired"]
+saved = req("/sites/save", {**site_request, "revision": state["desired"], "updates": {"interval_days": ""}})
+state = until(lambda: ready(saved["revision"], 1))
 valid = req("/config/current")
 bad = valid.replace('"bibi"', '"no_such_site_123456"')
 assert bad != valid
