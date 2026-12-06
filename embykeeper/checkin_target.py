@@ -15,4 +15,4 @@ def normalize_bot_username(value):
             return int(value)
         if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", value):
             return value
-    raise ValueError("Bot 用户名或 ID 无效，请输入 @用户名或数字 ID")
+    raise ValueError("机器人用户名或 ID 有误，请输入 @用户名或数字 ID")
