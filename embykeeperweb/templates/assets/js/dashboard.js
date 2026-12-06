@@ -23,6 +23,7 @@ function settingsReady(){return !!(state.available&&state.settings&&state.desire
 function drawStatus(){
   const issue=state.config_error||state.error;
   if(state.connectionError)status(null,"连接中断",state.connectionError,"bad");
+  else if(state.available===undefined)status(null,"正在读取运行状态","正在连接服务…","wait");
   else if(!state.available)status(null,"当前部署模式不支持可视化配置","仍可使用高级配置及运行日志。","wait");
   else if(restartInstance)status(null,"正在重启","等待新运行进程确认设置…","wait");
   else if(state.restart_required)status(null,"配置已保存，等待应用","非签到功能的设置需要重启运行进程。","wait");
@@ -40,20 +41,46 @@ function drawStatus(){
 function drawGrid(){
   const signature=JSON.stringify([state.online,state.modules,state.settings,selected,busy]);
   if(signature===gridSig)return;gridSig=signature;
-  const grid=$("module-grid");grid.replaceChildren();
-  for(const [k,m] of Object.entries(meta)){
-    const c=el("article","module-card"),title=el("h2","",m.name),summary=el("p","muted",m.desc);
-    const [label,tone]=stateLabel(k),flags=el("div","module-meta");
-    flags.append(el("span","pill "+tone,label),el("span","pill",configuredCount(k)+(k==="notifier"?" 项已启用":" 个已启用账号")));
-    const actions=el("div","actions");
-    if(k==="checkiner"){
-      const link=el("a","btn small","管理站点");link.href=prefix+"/checkins";actions.append(link);
-    }else{
-      const b=button(selected===k?"正在管理":"管理设置",()=>{selected=k;rowsSig="";draw();$("module-panel").scrollIntoView({behavior:"smooth",block:"nearest"});},"btn small");
-      b.disabled=!state.available||!state.settings;actions.append(b);
+  const grid=$("module-grid");
+  const focused=grid.contains(document.activeElement)?document.activeElement.dataset.module:null;
+  const groups=[
+    {title:"签到",keys:["checkiner"]},
+    {title:"媒体保活",keys:["emby","subsonic"]},
+    {title:"Telegram 自动化",keys:["monitor","messager","registrar"]},
+    {title:"通知",keys:["notifier"]},
+  ];
+  const fragment=document.createDocumentFragment();
+  for(const group of groups){
+    const section=el("section","module-group");
+    section.append(el("h3","module-group-title",group.title));
+    const list=el("div","module-list");
+    for(const k of group.keys){
+      const m=meta[k], c=el("article","module-card"+(selected===k?" is-selected":""));
+      c.dataset.module=k;
+      const info=el("div","module-info"),title=el("h2","",m.name);
+      info.append(title,el("p","muted",m.desc));
+      const [label,tone]=stateLabel(k);
+      const facts=el("div","module-facts");
+      const st=el("span","module-state "+tone,label);
+      facts.append(st,el("span","muted module-count",state.settings?configuredCount(k)+(k==="notifier"?" 项已启用":" 个账号启用"):"配置未读取"));
+      const actions=el("div","actions");
+      if(k==="checkiner"){
+        const link=el("a","btn small primary","管理站点");link.href=prefix+"/checkins";link.dataset.module=k;actions.append(link);
+      }else{
+        const b=button(selected===k?"正在管理":"管理设置",()=>{
+          selected=k;rowsSig="";draw();
+          $("module-panel").scrollIntoView({behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth",block:"nearest"});
+        },"btn small");
+        b.dataset.module=k;b.disabled=!state.available||!state.settings;
+        b.setAttribute("aria-expanded",String(selected===k));b.setAttribute("aria-controls","module-panel");
+        actions.append(b);
+      }
+      c.append(info,facts,actions);list.append(c);
     }
-    c.append(title,summary,flags,actions);grid.append(c);
+    section.append(list);fragment.append(section);
   }
+  grid.replaceChildren(fragment);
+  if(focused)grid.querySelector('button[data-module="'+focused+'"],a[data-module="'+focused+'"]')?.focus({preventScroll:true});
 }
 function drawRows(){
   $("module-panel").hidden=!selected||!state.settings;
@@ -178,6 +205,10 @@ $("edit-form").addEventListener("submit",saveEditor);
 $("edit-close").onclick=$("edit-cancel").onclick=()=>closeDialog($("edit-dialog"));
 $("edit-dialog").addEventListener("close",()=>{$("edit-fields").replaceChildren();edit=null;});
 $("add-media").onclick=()=>openEditor(selected,null,true);
+$("close-module").onclick=()=>{
+  const previous=selected;selected=null;rowsSig="";gridSig="";draw();
+  $("module-grid").querySelector('button[data-module="'+previous+'"]')?.focus({preventScroll:true});
+};
 $("restore").onclick=async()=>{if(busy||!confirm("恢复上次运行进程已确认的配置？未生效的修改将被覆盖。"))return;busy=true;draw();try{const r=await api("/config/restore",{revision:state.desired});awaitRevision=r.revision;toast("已恢复配置，等待运行进程确认");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
 $("restart").onclick=async()=>{if(busy||!confirm("将重启 Embykeeper 运行进程，正在执行的任务可能中断。确认继续？"))return;busy=true;draw();try{const r=await api("/modules/restart",{revision:state.desired,confirmed:true});restartInstance=r.instance;restartAt=Date.now();toast("重启请求已执行，等待配置确认");}catch(e){toast(e.message,true);}finally{busy=false;refresh();}};
 poll(refresh);

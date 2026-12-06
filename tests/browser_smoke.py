@@ -37,6 +37,7 @@ with sync_playwright() as p:
     page.wait_for_url("**/dashboard")
     expect(page.locator("#status-title")).to_have_text("运行进程已确认当前配置", timeout=60000)
     expect(page.locator("#module-grid .module-card")).to_have_count(7)
+    expect(page.locator("#module-grid .module-group")).to_have_count(4)
     expect(page.locator("nav [aria-current=page]")).to_have_text("概览")
     page.screenshot(path=str(artifacts / "overview-light.png"), full_page=True)
     page.get_by_role("link", name="签到管理", exact=True).first.click()
@@ -136,7 +137,7 @@ with sync_playwright() as p:
     # The same four-page navigation, asset isolation and responsive layout in both themes.
     for color in ("light", "dark"):
         page.emulate_media(color_scheme=color)
-        for width in (320, 390, 1200):
+        for width in (320, 375, 390, 768, 1200, 1440):
             page.set_viewport_size({"width": width, "height": 844})
             for path, label in (("/dashboard", "概览"), ("/checkins", "签到管理"),
                                 ("/console", "运行日志"), ("/config", "高级配置")):
@@ -144,8 +145,14 @@ with sync_playwright() as p:
                 expect(page.locator("nav [aria-current=page]")).to_have_text(label)
                 expect(page.locator(".topbar")).to_be_visible()
                 assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"), (path, width, color)
-                if width == 390 and color == "dark":
-                    page.screenshot(path=str(artifacts / (path[1:] + "-mobile-dark.png")), full_page=True)
+                if width in (375, 768, 1440):
+                    page.screenshot(path=str(artifacts / (path[1:] + "-" + str(width) + "-" + color + ".png")), full_page=True)
+                if width >= 1000:
+                    header = page.locator(".topbar").bounding_box()
+                    content = page.locator("#main-content").bounding_box()
+                    assert header["width"] <= 240 and content["x"] >= header["x"] + header["width"] - 1, (path, width)
+                else:
+                    assert page.locator(".topbar").bounding_box()["width"] >= width - 2, (path, width)
     page.goto(base + "/no-such-ui-page")
     expect(page.get_by_role("heading", name="找不到该页面")).to_be_visible()
     assert not external, external

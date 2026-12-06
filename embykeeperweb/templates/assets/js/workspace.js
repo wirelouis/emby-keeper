@@ -47,7 +47,11 @@ window.EK = (() => {
   const fmt = (v, today) => !v?"—":v.slice(0,10)===today?"今天 "+v.slice(11,16):v.replace("T"," ").slice(0,16);
   function closeDialog(dialog) {if(dialog.open)dialog.close();}
   function status(dot,title,description,tone) {
-    $("status-dot").className="dot "+tone;$("status-title").textContent=title;$("status-detail").textContent=description;
+    const indicator=$("status-dot"),heading=$("status-title"),detail=$("status-detail");
+    if(indicator.className!=="dot "+tone)indicator.className="dot "+tone;
+    if(heading.textContent!==title)heading.textContent=title;
+    if(detail.textContent!==description)detail.textContent=description;
+    const surface=indicator.closest(".statusbar");if(surface)surface.dataset.tone=tone;
   }
   return {$,el,api,toast,button,poll,fmt,closeDialog,status,prefix};
 })();

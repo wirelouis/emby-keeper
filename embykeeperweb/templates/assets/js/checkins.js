@@ -21,8 +21,9 @@ function category(r){
   return "pending";
 }
 function setStatus(){
-  if(!state.available)status(null,"当前部署不支持签到管理","请使用本地 Docker 模式。","wait");
-  else if(state.connectionError)status(null,"连接中断",state.connectionError,"bad");
+  if(state.connectionError)status(null,"连接中断",state.connectionError,"bad");
+  else if(state.available===undefined)status(null,"正在读取签到状态","正在连接运行进程…","wait");
+  else if(!state.available)status(null,"当前部署不支持签到管理","请使用本地 Docker 模式。","wait");
   else if(state.restart_required)status(null,"其他设置等待重启","请在概览页应用配置，或恢复上次有效配置。","wait");
   else if(state.error)status(null,"配置未确认",state.error,"bad");
   else if(pending||!state.applied)status(null,state.online?"等待配置生效":"运行进程未连接","尚未收到运行进程确认。","wait");
@@ -64,8 +65,10 @@ function updateRow(entry,r){
   const label=isPending?"正在同步":r.retry_at?"等待重试":r.running?"执行中":cmd?"正在请求":!r.scheduled?"调度已停止":l?(labels[l.status]||l.status):"等待首次签到";
   const tone=isPending||r.running||r.retry_at||cmd?"wait":!r.scheduled||failure(l)?"bad":success(l)?"good":"";
   entry.title.textContent=r.name||r.site;entry.code.textContent=r.site+(r.variant&&rows().filter(x=>x.site===r.site).length>1?" · "+r.variant:"");
+  entry.code.hidden=entry.code.textContent===entry.title.textContent;
   entry.stLabel.textContent=label;entry.stLabel.className="state-label "+tone;
   entry.stTime.textContent=l?fmt(l.at,today())+(l.reason&&!success(l)?" · "+l.reason.slice(0,60):""):"尚无记录";
+  entry.stTime.title=l?.reason||"";
   entry.nextTime.textContent=fmt(r.retry_at||r.next,today());
   entry.runBtn.disabled=!canEdit()||r.running||!r.scheduled||!!cmd;
   entry.runBtn.textContent=failure(l)?"重试":"签到";
@@ -78,10 +81,11 @@ function render(){
   $("undo").hidden=!undo||undo.account!==$("account").value;$("undo").disabled=!canEdit();
   const all=rows(), groups={success:0,failed:0,pending:0};
   all.forEach(r=>groups[category(r)]++);
-  $("total").textContent=all.length;$("success").textContent=groups.success;$("failed").textContent=groups.failed;$("waiting").textContent=groups.pending;
+  $("total").textContent=state.online?all.length:"—";$("success").textContent=state.online?groups.success:"—";$("failed").textContent=state.online?groups.failed:"—";$("waiting").textContent=state.online?groups.pending:"—";
   for(const b of $("metrics").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.filter===filter));
   const query=$("search").value.trim().toLowerCase();
   const shown=all.filter(r=>(filter==="all"||category(r)===filter)&&(r.site+" "+r.name).toLowerCase().includes(query));
+  $("list-count").textContent=state.online?(shown.length===all.length?all.length+" 个站点":shown.length+" / "+all.length+" 个站点"):"未连接";
   const desired=new Set(shown.map(key));
   for(const [k,v] of rowNodes)if(!desired.has(k)){v.node.remove();rowNodes.delete(k);}
   const container=$("rows");
